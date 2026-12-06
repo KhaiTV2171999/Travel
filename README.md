@@ -1,102 +1,139 @@
-# Ứng dụng đăng ký du lịch
+# Travel
 
-Web ưu tiên hiển thị trên điện thoại. Dữ liệu nằm trong Google Sheet, ảnh lấy từ Google Drive. Không cần server và không tốn phí.
+App quản lý nhiều chuyến đi, mỗi nhóm có mã và link riêng. Backend Node.js chạy trên **Render Free**, dữ liệu trong **Neon PostgreSQL**, ảnh trên **Cloudflare R2**. Đây là app mới, không có dữ liệu mẫu hoặc backup đi kèm.
 
-- **Giao diện** (`index.html`, `styles.css`, `app.js`): file tĩnh, đặt trên GitHub Pages hoặc Netlify.
-- **Backend** (`apps-script/Code.gs`): Google Apps Script gắn với Google Sheet, chỉ trả dữ liệu JSON.
-
-| Tab | Chức năng |
-|---|---|
-| **Chuyến đi** | Ngày giờ, địa điểm, điểm tập trung · album ảnh · guide địa điểm · lịch trình theo ngày · tổng quan kinh phí |
-| **Đăng ký** | Tên thành viên · có người nhà đi cùng không · số người lớn / trẻ em · ghi chú |
-| **Danh sách** | Người đã đăng ký kèm loại phòng và người ở cùng · thống kê số người · tìm kiếm |
-| **Bình luận** | Bình luận chung |
-
-## Các file
-
-```
-index.html          khung HTML của trang
-styles.css          CSS (giao diện, màu sắc)
-app.js              JavaScript (hiển thị, gửi form, gọi API). Dòng đầu chứa API_URL
-apps-script/
-  Code.gs           backend: đọc/ghi Google Sheet, lấy ảnh Drive
-  appsscript.json   cấu hình Apps Script (múi giờ VN, quyền truy cập)
+```text
+Trang người dùng / Admin
+           ↓
+    Node.js trên Render
+       ↙         ↘
+ Neon PostgreSQL  R2
 ```
 
-## Cài đặt
+## Cấu hình
 
-### Bước 1: Backend trên Google Sheet
-1. Tạo một **Google Sheet** mới, vào **Tiện ích mở rộng → Apps Script**.
-2. Dán nội dung `apps-script/Code.gs` vào file `Code.gs` có sẵn.
-3. Chọn hàm `setupSheets` trên thanh công cụ, bấm **Chạy** và cấp quyền. Sheet sẽ tự tạo 6 trang kèm dữ liệu mẫu.
-4. Vào **Triển khai → Tùy chọn triển khai mới → Ứng dụng web**:
-   - Thực thi với tư cách: **Tôi**
-   - Người có quyền truy cập: **Bất kỳ ai**
-5. Bấm **Triển khai** và copy URL (kết thúc bằng `/exec`). Mở URL này trên trình duyệt, nếu thấy dữ liệu JSON `{"ok":true,...}` là backend đã chạy.
+Yêu cầu Node.js 24.x. Cài thư viện bằng `npm ci`. Nếu chưa có `.env`, copy `.env.example` rồi điền:
 
-### Bước 2: Giao diện
-1. Mở `app.js`, dán URL ở bước 1.5 vào dòng đầu: `const API_URL = 'https://script.google.com/macros/s/.../exec';`
-2. Đưa 3 file `index.html`, `styles.css`, `app.js` lên hosting tĩnh, ví dụ:
-   - **GitHub Pages**: tạo repo, push 3 file, vào Settings → Pages → chọn branch `main`.
-   - **Netlify**: kéo thả thư mục chứa 3 file vào https://app.netlify.com/drop
-3. Gửi link trang web cho mọi người.
-
-Muốn chạy thử trên máy thì mở terminal trong thư mục dự án, chạy `npx serve` hoặc `python -m http.server`, rồi mở địa chỉ được in ra.
-
-### Khi cập nhật
-- **Sửa giao diện** (`index.html` / `styles.css` / `app.js`): chỉ cần upload lại file đã sửa. Không phải đụng tới Apps Script.
-  Nếu điện thoại vẫn hiện bản cũ do trình duyệt còn cache, đổi số phiên bản trong `index.html`, ví dụ `styles.css?v=2`, `app.js?v=2`.
-- **Sửa `Code.gs`**: vào **Triển khai → Quản lý triển khai → ✏️ → Phiên bản: Phiên bản mới**. URL `/exec` giữ nguyên nên không phải sửa `app.js`.
-- **Sửa dữ liệu trong Sheet**: không cần deploy lại. Backend lưu tạm dữ liệu 60 giây cho nhanh, nên sau tối đa 1 phút app sẽ thấy dữ liệu mới. Muốn thấy ngay thì chạy hàm `clearCache` trong trình soạn thảo Apps Script.
-
-## Cấu trúc Google Sheet
-
-Tên sheet và tên cột không phân biệt hoa/thường hay có dấu/không dấu, và có thể đổi thứ tự cột.
-
-### `Thông tin` (2 cột: Mục | Giá trị)
-| Mục | Ví dụ |
+| Biến | Giá trị |
 |---|---|
-| Tên chuyến đi | Du lịch Đà Lạt 3N2Đ |
-| Địa điểm | Đà Lạt, Lâm Đồng |
-| Ngày đi / Ngày về | 16/10/2026 |
-| Giờ tập trung | 05:30 |
-| Điểm tập trung | Sảnh công ty |
-| Hạn đăng ký | 10/10/2026. Sau ngày này form đăng ký sẽ tự khoá (ô phải có định dạng ngày) |
-| Liên hệ | Anh Minh - 0901 234 567. Số điện thoại tự thành link bấm gọi |
-| Ảnh bìa | Link ảnh trên Google Drive |
-| Thư mục ảnh | Link thư mục Drive. Toàn bộ ảnh trong thư mục sẽ hiện thành album |
-| Giới thiệu | Đoạn mô tả chuyến đi |
-| Tạm thu | 2500000. Số tiền nộp trước chuyến đi, **mỗi người lớn** (trẻ em không tính tiền) |
-| Thực tế | Để trống trước chuyến đi. Sau chuyến đi điền số tiền thực tế mỗi người lớn → app chuyển sang quyết toán, hiện ai phải nộp thêm / được trả lại. Khi đã thu thêm hoặc trả lại xong, sửa cột Đã nộp cho khớp số tiền thực nhận |
-| Ngân hàng | MB, VCB, TCB, ACB, BIDV... Dùng để tạo mã QR chuyển khoản |
-| Số tài khoản / Chủ tài khoản | Tài khoản nhận tiền |
+| `DATABASE_URL` | Connection string Neon, ưu tiên Pooled connection |
+| `ADMIN_USERNAME` | Tên đăng nhập admin, mặc định `admin` |
+| `ADMIN_PASSWORD` | Mật khẩu khởi tạo, không được trống, tối đa 256 ký tự |
+| `R2_ACCOUNT_ID` | Cloudflare Account ID |
+| `R2_BUCKET_NAME` | Tên bucket R2 |
+| `R2_ACCESS_KEY_ID` | Access Key ID của R2 |
+| `R2_SECRET_ACCESS_KEY` | Secret Access Key của R2 |
 
-### `Guide`: Tiêu đề | Nội dung | Ảnh
-### `Ăn uống`: Tên | Mô tả | Địa chỉ | Ảnh
-Địa chỉ hiện thành link mở Google Maps. Sheet cũ chưa có trang này thì chạy lại hàm `setupSheets`: hàm chỉ tạo trang còn thiếu, không đụng dữ liệu đang có.
-### `Khách sạn`: Tên | Mô tả | Địa chỉ | Điện thoại | Ảnh
-Địa chỉ mở Google Maps, điện thoại bấm để gọi.
-### `Lịch trình`: Ngày | Giờ | Hoạt động | Địa điểm | Ghi chú | Ảnh
-Chỉ cần ghi cột **Ngày** ở dòng đầu tiên của mỗi ngày. Các dòng sau để trống sẽ được tính chung vào ngày đó.
-### `Khái toán`: Hạng mục | Số tiền | Ghi chú
-Chi phí ước tính, chỉ để xem (tên cũ `Kinh phí` vẫn dùng được).
-### `Chi tiêu`: Ngày | Nội dung | Nhóm | Số tiền | Người chi | Ghi chú | Ảnh
-Sổ quỹ: người tổ chức ghi từng khoản chi thực tế. Tab **Chi tiêu** hiện quỹ đã thu (theo cột Đã nộp) / đã chi / còn lại, chi theo nhóm, bình quân mỗi người lớn và danh sách khoản chi theo ngày. Nhóm ghi tự do (Ăn uống, Di chuyển, Phòng nghỉ, Vé tham quan...); Ảnh là link ảnh hoá đơn trên Drive (không bắt buộc).
-### `Đăng ký`: Thời gian | Tên | Có người nhà | Số người lớn | Số trẻ em | Ghi chú | **Xếp phòng** | **Đã nộp** | Tự báo nộp
-Các cột đầu do app tự ghi. Người tổ chức tự điền:
-- **Xếp phòng**: cùng giá trị = ở chung phòng (vd `1`, `2`...). Tab Danh sách sẽ gom theo phòng.
-- **Đã nộp**: số tiền đã nhận của người đó (vd `2000000`). Tab Chuyến đi → Nộp tiền sẽ hiện ai đã nộp / còn thiếu.
-  Số tiền phải nộp = (1 + số người lớn đi cùng) × Tạm thu (hoặc × Thực tế khi đã có); trẻ em không tính.
-- **Tự báo nộp**: app tự ghi khi thành viên tích "đã nộp" ở tab Nộp tiền (app hiện ☑️ Đã báo nộp). Người tổ chức kiểm tra tài khoản: đúng thì ghi số tiền vào **Đã nộp** (ô tích của người đó bị khoá, hiện ✅ Đủ); báo sai thì xoá ô Tự báo nộp. Sheet cũ chưa có cột này thì app tự thêm.
-- "Số người lớn" là số người lớn đi cùng, **không tính** người đăng ký.
-- Muốn xoá hoặc sửa một đăng ký thì sửa trực tiếp trên Sheet.
-### `Bình luận`: Thời gian | Tên | Nội dung
+Giữ khóa trong `.env` trên máy hoặc Environment của Render, không commit lên Git. Chạy `npm start` rồi mở <http://127.0.0.1:3000> hoặc <http://127.0.0.1:3000/admin>. `npm run dev` tự khởi động lại khi mã thay đổi.
 
-## Ảnh từ Google Drive
+App tạo bảng PostgreSQL và tài khoản admin khi kết nối lần đầu tới DB trống; không tự tạo chuyến mẫu. Mật khẩu được băm bằng scrypt. Không có khóa Neon/R2 thì app chưa thể chạy; test dùng môi trường mô phỏng riêng, không cần các khóa này.
 
-1. Upload ảnh lên Drive.
-2. Chuột phải → **Chia sẻ** → Quyền truy cập chung: **Bất kỳ ai có đường liên kết** (Người xem).
-   Có thể chia sẻ cả thư mục một lần thì mọi ảnh bên trong đều xem được.
-3. **Sao chép đường liên kết** rồi dán vào ô "Ảnh" trong Sheet. App tự đổi link thành ảnh hiển thị được.
+## Mỗi nhóm một chuyến đi
 
-Album (`Thư mục ảnh`) được cache 10 phút, nên ảnh mới thêm vào thư mục có thể cần vài phút mới hiện.
+1. Đăng nhập `/admin` → **Quản lý chuyến đi → Tạo chuyến đi**.
+2. Điền tên nhóm, tên chuyến và mã (ví dụ `nhom-a-da-nang`). Mã dùng trong link và không đổi sau khi tạo.
+3. App cấp link `/t/nhom-a-da-nang`. Dùng nút **Sao chép link** để gửi cho nhóm.
+4. Chọn chuyến từ bộ chọn của admin để sửa thông tin, thành viên, lịch trình, ảnh và thu chi của đúng chuyến đó.
+5. Muốn tạm ngừng truy cập, vào **Sửa nhóm / trạng thái** và bỏ **Mở link cho nhóm truy cập**. Admin vẫn quản lý được chuyến đã đóng.
+
+Trang `/` cho nhập mã chuyến; không công khai danh sách nhóm. Người có mã hoặc link truy cập được chuyến đang mở, chưa có đăng nhập riêng cho thành viên. Admin quản lý tất cả các chuyến. Mã chuyến là đường dẫn truy cập, không phải cơ chế xác thực danh tính.
+
+Mỗi truy vấn nội dung đều gắn với `trip_id`: đăng ký trùng tên chỉ bị chặn trong cùng chuyến; các chuyến có thông tin, lịch trình, thành viên, bình luận, kinh phí và ảnh riêng. Nhập/xuất JSON chỉ tác động đến chuyến đang chọn. Tên thành viên ghi nhớ trên trình duyệt cũng tách theo mã chuyến.
+
+Trên điện thoại, admin có hai bộ chọn **Chuyến đang quản lý / Mục quản lý**; bảng chuyển thành thẻ, form một cột và nút dễ bấm. Trang người dùng hiển thị rõ tên nhóm, có nút đổi chuyến và truy cập lại chuyến gần đây.
+
+Khung trang người dùng nằm trong vùng hiển thị, không cuộn cả trang và không hiện thanh cuộn. Thanh điều hướng luôn ở trong khung; nội dung dài vuốt/cuộn bên trong từng mục. Chat có vùng tin nhắn riêng, giữ ô nhập trong khung. Chiều cao cập nhật theo visual viewport khi vùng hiển thị thay đổi.
+
+### Neon
+
+Tạo database riêng trên Neon, chọn **Connect → Pooled connection** và copy chuỗi PostgreSQL vào `DATABASE_URL`. App dùng pool tối đa 5 kết nối, kiểm tra chứng chỉ TLS và hỗ trợ channel binding. Không cần chạy SQL thủ công. [Tài liệu Neon](https://neon.com/docs/guides/node).
+
+### Cloudflare R2
+
+Tạo bucket và R2 API token quyền **Object Read & Write**, giới hạn vào bucket đó. Điền Account ID, bucket và cặp khóa vào các biến trên. [Tạo khóa R2](https://developers.cloudflare.com/r2/api/tokens/).
+
+Không cần bật public bucket hoặc CORS: trình duyệt gửi ảnh đến backend, backend xử lý và ghi vào R2. Mặc định backend đọc bucket private và phục vụ qua `/uploads/<mã-chuyến>/<tên>.webp`. Khóa không được gửi ra frontend.
+
+Tùy chọn:
+
+- `R2_ENDPOINT`: endpoint riêng cho bucket jurisdiction đặc biệt; mặc định suy ra từ Account ID.
+- `R2_PUBLIC_BASE_URL=https://images.example.com`: domain ảnh công khai của bucket, không thêm `/uploads`. App chuyển hướng ảnh tới domain này; bạn cần tự bật public access trên Cloudflare.
+
+## Deploy Render Free
+
+1. Push mã lên GitHub. Không đưa `.env`, `node_modules/` hoặc kết quả test lên Git.
+2. Trên Render chọn **New → Blueprint**, kết nối repository và branch chứa `render.yaml`.
+3. Blueprint tạo Web Service Node.js, gói **Free**, Singapore, không có Persistent Disk. Điền `DATABASE_URL`, `ADMIN_PASSWORD` và các biến R2 khi được hỏi.
+4. Đợi deploy rồi mở `https://<tên-dịch-vụ>.onrender.com` và `/admin`.
+
+Cấu hình sẵn trong `render.yaml`:
+
+| Mục | Giá trị |
+|---|---|
+| Build | `npm ci --omit=dev` |
+| Start | `npm start` |
+| Health check | `/healthz` |
+| `HOST` | `0.0.0.0` |
+| `TRUST_PROXY_HOPS` | `1` |
+| `NODE_ENV` | `production` |
+| `ADMIN_USERNAME` | `admin` |
+
+Không đặt `PORT=3000` trên Render: app dùng port nền tảng cấp. App tự dùng `RENDER_EXTERNAL_URL` để kiểm tra origin và bật cookie Secure. Nếu dùng domain riêng, đặt `PUBLIC_ORIGIN=https://domain-cua-ban` (không có `/` cuối), redeploy rồi mở admin bằng domain đó.
+
+Render Free có thể ngủ khi ít truy cập; lần mở đầu có thể chậm. DB và ảnh vẫn ở Neon/R2 qua các lần restart/deploy. [Giới hạn Render Free](https://render.com/docs/free).
+
+## Trang admin
+
+Quản lý thông tin chuyến đi, lịch trình, điểm đến, ăn uống, khách sạn, album ảnh, đăng ký, xếp phòng, thu chi và bình luận. Có thể nhập/xuất nội dung JSON khi cần. App không tự tạo file backup trên server.
+
+Trang người dùng cho đăng ký, bình luận và tự báo nộp tiền theo tên. Chưa có đăng nhập riêng cho thành viên. Số tự báo nộp là thông báo chưa xác minh; chỉ admin được sửa số tiền thực nhận.
+
+Ảnh upload được kiểm tra, xoay đúng chiều, bỏ metadata, chuyển WebP và giới hạn cạnh dài 2400 px. Hỗ trợ JPEG, PNG, WebP, GIF, tối đa 10 MB/ảnh và 40 megapixel; GIF thành ảnh tĩnh. Không giữ bản gốc. DB lưu đường dẫn, R2 lưu key `trips/<trip-id>/uploads/<tên>.webp`. Thư viện và thao tác xóa ảnh đều tách theo chuyến. Ảnh có thể xem qua đường dẫn khi chuyến đang mở, kể cả hóa đơn; nếu bật public domain R2 thì file trên domain đó là công khai.
+
+Không có ảnh QR mặc định. Tải tại **Admin → Thông tin chuyến đi → Ảnh QR chuyển khoản**, rồi lưu. Ảnh chưa gắn nội dung có thể dọn trong Thư viện ảnh; ảnh đang dùng bị chặn xóa.
+
+## Đổi mật khẩu admin
+
+Sửa `ADMIN_USERNAME`, `ADMIN_PASSWORD`, đảm bảo `DATABASE_URL` trỏ đúng Neon, rồi chạy trên máy:
+
+```powershell
+npm run admin:reset
+```
+
+Lệnh thay tài khoản và hủy các phiên cũ. Chỉ sửa Environment rồi redeploy không đổi tài khoản đã tồn tại trong DB. Render Free không có Shell; có thể chạy lệnh trên máy với cùng chuỗi kết nối Neon.
+
+## Test và file tạm
+
+```powershell
+npm test
+npm run test:browser
+```
+
+Test dùng PostgreSQL WASM (PGlite) và server S3 mô phỏng, không truy cập Neon/R2 thật. Kiểm tra tách dữ liệu, ID bản ghi và ảnh giữa hai chuyến, mở/đóng link, giao diện người dùng/admin tại 360/390/768/1440 px. DB tạm nằm trong thư mục tạm hệ điều hành, tự đóng và xóa sau test, kể cả khi lỗi. `test/` và `e2e/` là mã kiểm thử cần giữ, không phải file sinh ra khi chạy.
+
+Browser smoke dùng Chrome cài sẵn; đặt `PW_EXECUTABLE_PATH` nếu Chrome ở đường dẫn khác. Mặc định không tạo ảnh chụp hoặc báo cáo trong project. Chỉ khi cần ảnh giao diện mới chạy:
+
+```powershell
+npm run test:browser -- --screenshots
+```
+
+Tùy chọn này chủ động tạo ảnh trong `test-results/`, đã được bỏ qua Git.
+
+## Cấu trúc
+
+```text
+render.yaml             Cấu hình Render Free
+server.js               HTTP/API, ảnh và frontend
+server/store.js         Kết nối Neon
+server/postgres.js      Dữ liệu, tài khoản, phiên và transaction
+server/data.js          Chuẩn hóa dữ liệu và nhập JSON
+server/images.js        Kho ảnh R2
+server/security.js      Mật khẩu và phiên admin
+server/validation.js    Kiểm tra dữ liệu, ngày và ảnh
+server/reset-admin.js   Đặt lại tài khoản qua CLI
+admin/                  Giao diện admin và schema dùng chung
+index.html, app.js      Trang người dùng
+join.html, join.js      Trang nhập mã/chọn lại chuyến
+styles.css              Giao diện trang người dùng
+test/, e2e/             Mã kiểm thử
+```

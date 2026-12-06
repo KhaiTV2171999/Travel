@@ -1,5 +1,12 @@
-// URL Web app của Apps Script (kết thúc bằng /exec). Xem README.md, mục "Cài đặt".
-const API_URL = 'https://script.google.com/macros/s/AKfycbz9RhKVCq4YId3cPT4gpGB3395Bm3avh4q94C5SOc79QeJa__3KBvUmDjfwbHXShH6Q/exec';
+// Node.js phục vụ giao diện và API cùng một địa chỉ.
+const TRIP_SLUG = location.pathname.match(/^\/t\/([a-z0-9-]+)/)?.[1] || '';
+const API_URL = '/api/trips/' + encodeURIComponent(TRIP_SLUG);
+
+// Theo visual viewport khi thanh địa chỉ hoặc bàn phím làm thay đổi vùng hiển thị.
+const fitViewport = () => document.documentElement.style.setProperty('--app-height', (window.visualViewport?.height || window.innerHeight) + 'px');
+fitViewport();
+window.addEventListener('resize', fitViewport, { passive: true });
+window.visualViewport?.addEventListener('resize', fitViewport, { passive: true });
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -11,8 +18,8 @@ const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/\p{M}/
 const parseMoney = v => Number(String(v || '').replace(/[^\d]/g, '')) || 0;
 const money = n => new Intl.NumberFormat('vi-VN').format(n) + ' đ';
 const store = {
-  get(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* bỏ qua */ } },
+  get(k) { try { return localStorage.getItem(TRIP_SLUG + ':' + k) || ''; } catch (e) { return ''; } },
+  set(k, v) { try { localStorage.setItem(TRIP_SLUG + ':' + k, v); } catch (e) { /* bỏ qua */ } },
 };
 
 /* ---------- Gọi backend ---------- */
@@ -20,18 +27,20 @@ function call(fn, arg) {
   if (!API_URL) return Promise.reject(new Error('Chưa cấu hình API_URL trong app.js'));
   const gets = { getData: 'data', getMembers: 'members', getComments: 'comments', getExpenses: 'expenses' };
   const posts = { register: 'register', addComment: 'comment', markPaid: 'markPaid' };
-  // Gửi dạng text/plain để trình duyệt không phải gửi preflight CORS (Apps Script không hỗ trợ)
   const req = gets[fn]
     ? fetch(API_URL + '?action=' + gets[fn])
     : fetch(API_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: posts[fn], data: arg }),
       });
-  return req.then(r => r.json()).then(j => {
-    if (!j.ok) throw new Error(j.error);
+  return req.then(async r => {
+    let j;
+    try { j = await r.json(); }
+    catch { throw new Error('Chuyến đi đang khởi động hoặc tạm gián đoạn. Bạn thử lại sau nhé.'); }
+    if (!r.ok || !j.ok) throw new Error(j.error || 'Chưa tải được dữ liệu, vui lòng thử lại.');
     return j.data;
-  });
+  }, () => { throw new Error('Kiểm tra kết nối mạng rồi thử lại nhé.'); });
 }
 
 function load() {
@@ -75,7 +84,8 @@ function showTab(tab, skipRefresh) {
   const ready = !!state.data;
   $$('.tab').forEach(s => { s.hidden = !ready || s.id !== 'tab-' + tab; });
   $$('.bottom-nav button:not(.nav-brand)').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
-  window.scrollTo(0, 0);
+  const panel = $('#tab-' + tab);
+  if (panel) panel.scrollTop = 0;
   if (ready && !skipRefresh) {
     if (tab === 'list' || tab === 'pay' || tab === 'spend') refresh('members');
     if (tab === 'spend') refresh('expenses');
@@ -130,6 +140,9 @@ function cards(items, emojis, colorOffset) {
 
 function renderTrip() {
   const { info, gallery, guide, schedule } = state.data;
+  $('#tripContext').hidden = false;
+  $('#tripGroup').textContent = state.data.trip.groupName;
+  try { localStorage.setItem('travel:lastTrip', JSON.stringify({ code: TRIP_SLUG, name: info.ten_chuyen_di, group: state.data.trip.groupName })); } catch { /* bộ nhớ không khả dụng */ }
   const food = state.data.food || []; // backend cũ chưa có mục Ăn uống / Khách sạn
   const hotel = state.data.hotel || [];
   const title = info.ten_chuyen_di || 'Chuyến du lịch';
@@ -245,8 +258,9 @@ function showSubtab(id) {
   renderSubtabs();
   // Nếu đang cuộn xuống dưới thì đưa về đầu nội dung tab
   const bar = $('#subtabs');
-  const top = bar.getBoundingClientRect().top + window.scrollY;
-  if (window.scrollY > top) window.scrollTo({ top, behavior: 'smooth' });
+  const panel = $('#tab-trip');
+  const top = bar.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
+  if (panel.scrollTop > top) panel.scrollTo({ top, behavior: 'smooth' });
 }
 
 // Khung dưới ảnh bìa: avatar + số người đã đăng ký
@@ -292,9 +306,6 @@ function renderBudget() {
 
 /* ---------- Nộp tiền: chỉ tính người lớn (người đăng ký + người lớn đi cùng) ---------- */
 // Bỏ dấu cho nội dung chuyển khoản: "Trần Văn Khải" -> "Tran Van Khai"
-// Ảnh QR nhận tiền (cắt từ app ngân hàng), đặt cùng thư mục với index.html
-const QR_IMAGE = 'qr-card.jpg?v=1';
-
 const ascii = s => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
   .replace(/[^A-Za-z0-9 ]/g, '').replace(/\s+/g, ' ').trim();
 
@@ -318,7 +329,7 @@ function renderPayment() {
 
   if (!per || !members.length) {
     $('#payBox').innerHTML = `<div class="card empty">${!per
-      ? '🛠️ Chưa có thông tin nộp tiền.<br>Người tổ chức cần điền "Tạm thu" trong Sheet.'
+      ? '🛠️ Chưa có thông tin nộp tiền.<br>Người tổ chức chưa cập nhật mức tạm thu.'
       : '🙋 Chưa có ai đăng ký.'}</div>`;
     return;
   }
@@ -386,12 +397,16 @@ function renderPayment() {
       ${sel.diff > 0 ? `<div class="bank-row"><span class="lbl">Nội dung</span>
         <span class="v">${esc(content)}<button type="button" class="copy" data-copy="${esc(content)}">Sao chép</button></span></div>` : ''}`;
   }
+  const qrImage = esc(info.anh_qr || '');
   const transfer = `<div class="card bank">
     <h3>🏦 Chuyển khoản</h3>
-    <button type="button" class="qr" data-zoom="${QR_IMAGE}" aria-label="Phóng to mã QR">
-      <img src="${QR_IMAGE}" alt="Mã QR nhận tiền" loading="lazy">
+    ${qrImage ? `<button type="button" class="qr" data-zoom="${qrImage}" aria-label="Phóng to mã QR">
+      <img src="${qrImage}" alt="Mã QR nhận tiền" loading="lazy">
     </button>
-    <p class="muted small center">Quét mã QR bằng app ngân hàng, rồi nhập <b>số tiền</b> và <b>nội dung</b> bên dưới</p>
+    <p class="muted small center">Quét mã QR bằng app ngân hàng, rồi nhập <b>số tiền</b> và <b>nội dung</b> bên dưới</p>`
+      : `<p class="muted small center">Chưa có mã QR chuyển khoản. ${bank && acc
+        ? 'Bạn có thể chuyển khoản bằng thông tin tài khoản bên dưới.'
+        : 'Vui lòng liên hệ người tổ chức để nhận thông tin thanh toán.'}</p>`}
     <label class="field"><span>Bạn là ai?</span>
       <select id="payFor">
         <option value="">Chọn tên để xem số tiền của bạn</option>

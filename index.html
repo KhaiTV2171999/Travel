@@ -2,17 +2,18 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#f9733b">
 <title>Chuyến du lịch</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tinos:ital,wght@0,400;0,700;1,400;1,700&display=swap">
-<link rel="stylesheet" href="styles.css?v=34">
+<link rel="stylesheet" href="/styles.css?v=36">
 </head>
 <body>
 
 <main>
+  <header class="trip-context" id="tripContext" hidden>
+    <div><span>CHUYẾN ĐI CỦA NHÓM</span><strong id="tripGroup"></strong></div>
+    <a href="/">Đổi chuyến ↗</a>
+  </header>
   <div id="loading" class="state">
     <div class="loader">🧳</div>
     <div>Đang xếp hành lý…</div>
@@ -21,6 +22,7 @@
     <div style="font-size:48px">🙈</div>
     <div id="errorMsg">Không tải được dữ liệu</div>
     <button class="btn primary" id="retryBtn" type="button">Thử lại</button>
+    <a href="/">Chọn chuyến khác</a>
   </div>
 
   <!-- 1. Giới thiệu chuyến đi -->
@@ -245,6 +247,6 @@
 
 <div class="toast" id="toast" role="status"></div>
 
-<script src="app.js?v=34"></script>
+<script src="/app.js?v=38"></script>
 </body>
 </html>

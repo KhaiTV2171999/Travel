@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Travel · Vào chuyến đi</title>
+  <link rel="stylesheet" href="/admin/admin.css">
+</head>
+<body class="join-page">
+  <main class="login-page">
+    <section class="login-card">
+      <div class="brand-mark">↗</div>
+      <p class="eyebrow">TRAVEL / CHUYẾN ĐI CỦA NHÓM</p>
+      <h1>Đúng nhóm.<br>Đúng chuyến đi.</h1>
+      <p class="muted">Nhập mã chuyến do người tổ chức gửi, hoặc mở trực tiếp link chuyến đi của nhóm.</p>
+      <form id="joinForm">
+        <label>Mã chuyến đi<input name="code" required maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ví dụ: nhom-a-da-nang"></label>
+        <p id="joinError" class="error" role="alert"></p>
+        <button type="submit" class="primary">Vào chuyến đi →</button>
+      </form>
+      <section id="resumeTrip" class="resume-trip" hidden><p class="muted">Chuyến đi gần đây</p><button type="button" id="resumeButton"></button></section>
+      <a class="back-link" href="/admin">Quản trị chuyến đi</a>
+    </section>
+  </main>
+  <script src="/join.js"></script>
+</body>
+</html>

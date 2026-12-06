@@ -1,5 +1,12 @@
-# File tạm của Excel khi đang mở file
-~$*
-.vercel
 *.tmp.html
-qr.jpg
+*.tmp
+*.log
+coverage/
+playwright-report/
+node_modules/
+.env
+.env.*
+!.env.example
+data/
+uploads/
+test-results/
