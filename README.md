@@ -1,11 +1,11 @@
 # Travel
 
-App quản lý nhiều chuyến đi, mỗi nhóm có mã và link riêng. Backend Node.js chạy trên **Render Free**, dữ liệu trong **Neon PostgreSQL**, ảnh trên **Cloudflare R2**. Đây là app mới, không có dữ liệu mẫu hoặc backup đi kèm.
+App quản lý nhiều chuyến đi, mỗi nhóm có mã và link riêng. Giao diện chạy trên **Vercel**, backend Node.js trên **Render Free**, dữ liệu trong **Neon PostgreSQL**, ảnh trên **Cloudflare R2**. Đây là app mới, không có dữ liệu mẫu hoặc backup đi kèm.
 
 ```text
-Trang người dùng / Admin
-           ↓
-    Node.js trên Render
+Trang người dùng / Admin trên Vercel
+           ↓ proxy /api và /uploads
+       Node.js trên Render
        ↙         ↘
  Neon PostgreSQL  R2
 ```
@@ -82,6 +82,32 @@ Không đặt `PORT=3000` trên Render: app dùng port nền tảng cấp. App t
 
 Render Free có thể ngủ khi ít truy cập; lần mở đầu có thể chậm. DB và ảnh vẫn ở Neon/R2 qua các lần restart/deploy. [Giới hạn Render Free](https://render.com/docs/free).
 
+## Giao diện Vercel và backend Render
+
+Địa chỉ triển khai hiện tại:
+
+- Giao diện: <https://travel-etua.vercel.app>
+- Backend: <https://travel-ik8t.onrender.com>
+
+Repo có `vercel.json` cấu hình giao diện tĩnh. Khi tạo/import project trên Vercel, dùng:
+
+| Mục | Giá trị |
+|---|---|
+| Application / Framework Preset | **Other** |
+| Root Directory | `./` |
+| Build Command | `npm run build` |
+| Output Directory | `dist` |
+| Install Command | `npm ci --omit=dev` |
+| Environment Variables | Không cần khóa Neon/R2 trên Vercel |
+
+`npm run build` chỉ chép 9 file giao diện được cho phép vào `dist/`, không chép `.env`, mã server hoặc file test. Thư mục build và `.vercel/` được bỏ qua Git. Nếu `dist` có file ngoài giao diện, build sẽ dừng để tránh public nhầm file.
+
+Vercel phục vụ HTML/CSS/JS, rewrite `/t/<mã>` vào trang chuyến và `/admin` vào giao diện admin. `/api/*`, `/uploads/*`, `/healthz` được proxy đến Render; trình duyệt vẫn gọi cùng tên miền Vercel nên không cần CORS. Cookie admin là HttpOnly và SameSite Strict, được gửi qua proxy. API không được cache tại CDN. Xem [external rewrites của Vercel](https://vercel.com/docs/routing/rewrites).
+
+Trên Render, khi `RENDER=true`, backend cho phép origin chính thức `https://travel-etua.vercel.app` cùng URL Render. Không cần đổi API URL trong frontend. Nếu dùng domain khác, thêm `ALLOWED_ORIGINS=https://domain-moi` trên Render; có thể ngăn cách nhiều origin bằng dấu phẩy. Không tự cho phép mọi domain `*.vercel.app`; preview deployment cần được thêm riêng khi muốn dùng.
+
+Đẩy commit mới lên `main` để cả hai nền tảng deploy lại. Nếu project Vercel chưa tự deploy, chọn **Redeploy** sau khi kiểm tra các thông số trên. Giữ khóa DB, R2 và mật khẩu khởi tạo trong Environment của Render; không đưa chúng vào Vercel hoặc JavaScript trình duyệt.
+
 ## Trang admin
 
 Quản lý thông tin chuyến đi, lịch trình, điểm đến, ăn uống, khách sạn, album ảnh, đăng ký, xếp phòng, thu chi và bình luận. Có thể nhập/xuất nội dung JSON khi cần. App không tự tạo file backup trên server.
@@ -107,9 +133,10 @@ Lệnh thay tài khoản và hủy các phiên cũ. Chỉ sửa Environment rồ
 ```powershell
 npm test
 npm run test:browser
+npm run test:browser:vercel
 ```
 
-Test dùng PostgreSQL WASM (PGlite) và server S3 mô phỏng, không truy cập Neon/R2 thật. Kiểm tra tách dữ liệu, ID bản ghi và ảnh giữa hai chuyến, mở/đóng link, giao diện người dùng/admin tại 360/390/768/1440 px. DB tạm nằm trong thư mục tạm hệ điều hành, tự đóng và xóa sau test, kể cả khi lỗi. `test/` và `e2e/` là mã kiểm thử cần giữ, không phải file sinh ra khi chạy.
+Test dùng PostgreSQL WASM (PGlite) và server S3 mô phỏng, không truy cập Neon/R2 thật. Kiểm tra tách dữ liệu, ID bản ghi và ảnh giữa hai chuyến, mở/đóng link, giao diện người dùng/admin tại 360/390/768/1440 px. Bản `test:browser:vercel` dùng giao diện đã build và proxy HTTP riêng tới backend, kiểm tra cả cookie/origin sau proxy. DB và bản build test nằm trong thư mục tạm hệ điều hành, tự đóng và xóa sau test, kể cả khi lỗi. `test/` và `e2e/` là mã kiểm thử cần giữ, không phải file sinh ra khi chạy.
 
 Browser smoke dùng Chrome cài sẵn; đặt `PW_EXECUTABLE_PATH` nếu Chrome ở đường dẫn khác. Mặc định không tạo ảnh chụp hoặc báo cáo trong project. Chỉ khi cần ảnh giao diện mới chạy:
 
@@ -123,12 +150,15 @@ Tùy chọn này chủ động tạo ảnh trong `test-results/`, đã được 
 
 ```text
 render.yaml             Cấu hình Render Free
+vercel.json             Giao diện tĩnh Vercel và proxy tới Render
+scripts/build-frontend.js Build các file giao diện được phép public
 server.js               HTTP/API, ảnh và frontend
 server/store.js         Kết nối Neon
 server/postgres.js      Dữ liệu, tài khoản, phiên và transaction
 server/data.js          Chuẩn hóa dữ liệu và nhập JSON
 server/images.js        Kho ảnh R2
 server/security.js      Mật khẩu và phiên admin
+server/origins.js        Danh sách origin được phép gửi yêu cầu
 server/validation.js    Kiểm tra dữ liệu, ngày và ảnh
 server/reset-admin.js   Đặt lại tài khoản qua CLI
 admin/                  Giao diện admin và schema dùng chung

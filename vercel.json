@@ -1,0 +1,36 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "installCommand": "npm ci --omit=dev",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://travel-ik8t.onrender.com/api/:path*" },
+    { "source": "/uploads/:path*", "destination": "https://travel-ik8t.onrender.com/uploads/:path*" },
+    { "source": "/healthz", "destination": "https://travel-ik8t.onrender.com/healthz" },
+    { "source": "/t/:slug", "destination": "/trip.html" },
+    { "source": "/t/:slug/", "destination": "/trip.html" },
+    { "source": "/admin", "destination": "/admin/index.html" },
+    { "source": "/admin/", "destination": "/admin/index.html" }
+  ],
+  "headers": [
+    { "source": "/(.*)", "headers": [
+      { "key": "X-Content-Type-Options", "value": "nosniff" },
+      { "key": "X-Frame-Options", "value": "DENY" },
+      { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+    ] },
+    { "source": "/api/:path*", "headers": [
+      { "key": "Cache-Control", "value": "no-store" },
+      { "key": "CDN-Cache-Control", "value": "no-store" },
+      { "key": "x-vercel-enable-rewrite-caching", "value": "0" }
+    ] },
+    { "source": "/admin", "headers": [
+      { "key": "Cache-Control", "value": "no-store" },
+      { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: http:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" }
+    ] },
+    { "source": "/admin/:path*", "headers": [
+      { "key": "Cache-Control", "value": "no-store" },
+      { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: http:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" }
+    ] }
+  ]
+}

@@ -1,0 +1,51 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { createTestFrontend } from './support/cloud.js';
+import { buildFrontend, frontendFiles } from '../scripts/build-frontend.js';
+import { originConfig, productionFrontend } from '../server/origins.js';
+
+test('Render allows only the configured production frontend and backend origins', () => {
+  const config = originConfig({}, { RENDER: 'true', RENDER_EXTERNAL_URL: 'https://travel-ik8t.onrender.com' });
+  assert.equal(config.origins.has(productionFrontend), true);
+  assert.equal(config.origins.has('https://travel-ik8t.onrender.com'), true);
+  assert.equal(config.origins.has('https://fake-travel-etua.vercel.app'), false);
+  assert.equal(config.secureCookies, true);
+  assert.throws(() => originConfig({ allowedOrigins: ['https://example.com/path'] }), /Origin/);
+});
+
+test('Vercel static frontend proxies login, CSRF, trips and images without exposing secrets', async t => {
+  const fixture = await createTestFrontend(); t.after(fixture.close);
+  const url = fixture.origin;
+  for (const path of ['/', '/admin', '/t/test-trip', '/admin/admin.js', '/app.js']) assert.equal((await fetch(url + path)).status, 200, path);
+  for (const path of ['/.env', '/server.js', '/server/postgres.js', '/package.json', '/test/server.test.js']) assert.equal((await fetch(url + path)).status, 404, path);
+  assert.equal((await fetch(url + '/healthz')).status, 200);
+  const login = await fetch(url + '/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url }, body: JSON.stringify({ username: 'admin', password: 'test-password-1234' }) });
+  assert.equal(login.status, 200);
+  const session = (await login.json()).data;
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const headers = { 'Content-Type': 'application/json', Origin: url, Cookie: cookie, 'X-CSRF-Token': session.csrf };
+  const create = await fetch(url + '/api/admin/trips', { method: 'POST', headers, body: JSON.stringify({ slug: 'proxy-trip', groupName: 'Proxy group', name: 'Proxy trip' }) });
+  assert.equal(create.status, 201);
+  assert.equal((await fetch(url + '/api/trips/proxy-trip')).status, 200);
+  const denied = await fetch(url + '/api/admin/trips', { method: 'POST', headers: { ...headers, Origin: 'https://attacker.example' }, body: '{}' });
+  assert.equal(denied.status, 403);
+  const missingCsrf = await fetch(url + '/api/admin/trips', { method: 'POST', headers: { ...headers, 'X-CSRF-Token': '' }, body: '{}' });
+  assert.equal(missingCsrf.status, 403);
+  const image = await sharp({ create: { width: 10, height: 10, channels: 3, background: '#118877' } }).png().toBuffer();
+  const upload = await fetch(url + '/api/admin/trips/proxy-trip/uploads', { method: 'POST', headers: { ...headers, 'Content-Type': 'image/png' }, body: image });
+  assert.equal(upload.status, 201);
+  const photo = (await upload.json()).data.url;
+  const download = await fetch(url + photo);
+  assert.equal(download.status, 200); assert.match(download.headers.get('content-type'), /image\/webp/);
+  assert.equal((await sharp(Buffer.from(await download.arrayBuffer())).metadata()).width, 10);
+  assert.equal((await fetch(url + '/api/admin/trips', { headers: { Cookie: cookie } })).headers.get('cache-control'), 'no-store');
+  await fetch(url + '/api/admin/logout', { method: 'POST', headers });
+  assert.equal((await fetch(url + '/api/admin/trips', { headers: { Cookie: cookie } })).status, 401);
+  const files = await readdir(fixture.outputDirectory, { recursive: true });
+  assert.equal(files.filter(path => path.endsWith('.html') || path.endsWith('.js') || path.endsWith('.css')).length, Object.keys(frontendFiles).length);
+  await writeFile(join(fixture.outputDirectory, '.env'), 'FAKE_SECRET=must-not-publish');
+  await assert.rejects(buildFrontend(fixture.outputDirectory), /ngoài giao diện/);
+});

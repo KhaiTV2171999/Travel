@@ -1,4 +1,4 @@
-// Node.js phục vụ giao diện và API cùng một địa chỉ.
+// API cùng origin với giao diện, qua proxy khi chạy trên Vercel.
 const TRIP_SLUG = location.pathname.match(/^\/t\/([a-z0-9-]+)/)?.[1] || '';
 const API_URL = '/api/trips/' + encodeURIComponent(TRIP_SLUG);
 

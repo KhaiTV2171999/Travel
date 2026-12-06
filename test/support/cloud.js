@@ -1,10 +1,13 @@
 import { PGlite } from '@electric-sql/pglite';
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../../server.js';
 import { openPostgresStore } from '../../server/postgres.js';
+import express from 'express';
+import { readFile } from 'node:fs/promises';
+import { buildFrontend } from '../../scripts/build-frontend.js';
 
 // SQL chạy trên PostgreSQL WASM thật; adapter có giao diện pg.Pool để không cần tài khoản Neon trong test.
 export function postgresPool(directory) {
@@ -54,7 +57,7 @@ export async function mockR2() {
 }
 
 // Fixture tự đóng server, DB, mock R2 và xóa thư mục tạm kể cả khi setup/test thất bại.
-export async function createTestApp({ password = 'test-password-1234' } = {}) {
+export async function createTestApp({ password = 'test-password-1234', allowedOrigins = [], publicOrigin = '' } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'travel-test-'));
   let remote, store, app, server, closed = false;
   const close = async () => {
@@ -77,7 +80,7 @@ export async function createTestApp({ password = 'test-password-1234' } = {}) {
     const closeStore = store.close;
     let storeClosed = false;
     store.close = async () => { if (!storeClosed) { storeClosed = true; await closeStore(); } };
-    app = await createApp({ store, publicOrigin: '', r2: remote.config, username: 'admin', password });
+    app = await createApp({ store, publicOrigin, allowedOrigins, r2: remote.config, username: 'admin', password });
     const closeApp = app.locals.close;
     let appClosed = false;
     app.locals.close = async () => { if (!appClosed) { appClosed = true; await closeApp(); } };
@@ -85,4 +88,43 @@ export async function createTestApp({ password = 'test-password-1234' } = {}) {
     await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
     return { app, server, remote, directory, close, origin: 'http://127.0.0.1:' + server.address().port };
   } catch (error) { await close(); throw error; }
+}
+
+// Mô phỏng static hosting + external rewrites, giữ Origin/cookie như khi Vercel proxy tới Render.
+export async function createTestFrontend(options = {}) {
+  const frontend = express();
+  const frontendServer = frontend.listen(0, '127.0.0.1');
+  await new Promise(resolve => frontendServer.once('listening', resolve));
+  const origin = 'http://127.0.0.1:' + frontendServer.address().port;
+  let backend;
+  try {
+    backend = await createTestApp({ ...options, allowedOrigins: [origin] });
+    const outputDirectory = await buildFrontend(join(backend.directory, 'frontend'));
+    const config = JSON.parse(await readFile(new URL('../../vercel.json', import.meta.url), 'utf8'));
+    const external = config.rewrites.filter(rule => rule.destination.startsWith('https://'));
+    frontend.use((req, res, next) => {
+      const rule = external.find(rule => rule.source.includes('/:path*')
+        ? req.path === rule.source.split('/:path*')[0] || req.path.startsWith(rule.source.split('/:path*')[0] + '/') : req.path === rule.source);
+      if (!rule) return next();
+      const target = new URL(backend.origin + req.originalUrl);
+      const upstream = request(target, { method: req.method, headers: { ...req.headers, host: target.host } }, response => {
+        res.writeHead(response.statusCode, response.headers); response.pipe(res);
+      });
+      upstream.on('error', () => { if (!res.headersSent) res.status(502).end(); else res.destroy(); });
+      req.pipe(upstream);
+    });
+    for (const rule of config.rewrites.filter(rule => !rule.destination.startsWith('https://'))) {
+      frontend.get(rule.source, (req, res) => res.sendFile(join(outputDirectory, rule.destination)));
+    }
+    frontend.use(express.static(outputDirectory, { redirect: false, dotfiles: 'deny' }));
+    frontend.use((req, res) => res.status(404).end());
+    return { ...backend, origin, outputDirectory, close: async () => {
+      try { await new Promise(resolve => frontendServer.close(resolve)); }
+      finally { await backend.close(); }
+    } };
+  } catch (error) {
+    await new Promise(resolve => frontendServer.close(resolve));
+    if (backend) await backend.close();
+    throw error;
+  }
 }

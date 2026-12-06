@@ -54,7 +54,7 @@ body {
   color: var(--text);
   font: 17px/1.5 var(--font);
   height: 100vh;
-  height: var(--app-height, 100dvh);
+  height: min(var(--app-height, 100dvh), 100dvh);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;

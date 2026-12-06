@@ -7,10 +7,12 @@
     "node": ">=24.0.0 <25.0.0"
   },
   "scripts": {
+    "build": "node scripts/build-frontend.js",
     "start": "node --env-file-if-exists=.env server.js",
     "dev": "node --env-file-if-exists=.env --watch server.js",
     "test": "node --test test/*.test.js",
     "test:browser": "node e2e/smoke.mjs",
+    "test:browser:vercel": "node e2e/smoke.mjs --vercel",
     "admin:reset": "node --env-file-if-exists=.env server/reset-admin.js"
   },
   "dependencies": {

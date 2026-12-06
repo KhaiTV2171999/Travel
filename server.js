@@ -8,13 +8,13 @@ import { connectStore } from './server/store.js';
 import { createImageStore, imageName } from './server/images.js';
 import { bootstrapAdmin, sessions, verifyPassword } from './server/security.js';
 import { closed, fail, norm } from './server/validation.js';
+import { originConfig } from './server/origins.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const ok = (res, data) => res.json({ ok: true, data });
 
 export async function createApp(options = {}) {
-  const publicOrigin = options.publicOrigin ?? (process.env.PUBLIC_ORIGIN || process.env.RENDER_EXTERNAL_URL);
-  if (publicOrigin && !/^https?:\/\/[^/]+$/.test(publicOrigin)) throw new Error('PUBLIC_ORIGIN phải là origin http(s), không có dấu / ở cuối');
+  const { origins, secureCookies } = originConfig(options);
   const hops = Number(process.env.TRUST_PROXY_HOPS || 0);
   if (!Number.isSafeInteger(hops) || hops < 0) throw new Error('TRUST_PROXY_HOPS phải là số nguyên không âm');
   const images = options.images || await createImageStore({ r2: options.r2 });
@@ -23,7 +23,7 @@ export async function createApp(options = {}) {
     store = await connectStore(options);
     await bootstrapAdmin(store, options.username ?? process.env.ADMIN_USERNAME ?? 'admin', options.password ?? process.env.ADMIN_PASSWORD);
   } catch (error) { images.close(); if (store) await store.close(); throw error; }
-  const auth = sessions(store, publicOrigin?.startsWith('https://') || false);
+  const auth = sessions(store, secureCookies);
   const app = express();
   app.disable('x-powered-by');
   if (hops) app.set('trust proxy', hops);
@@ -37,8 +37,9 @@ export async function createApp(options = {}) {
       res.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: http:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-      const expected = publicOrigin || `${req.protocol}://${req.get('host')}`;
-      if ((req.get('origin') && req.get('origin') !== expected) || req.get('sec-fetch-site') === 'cross-site') fail('Không cho phép gửi yêu cầu từ website khác', 403);
+      const origin = req.get('origin');
+      const allowed = origins.size ? origins.has(origin) : origin === `${req.protocol}://${req.get('host')}`;
+      if ((origin && !allowed) || req.get('sec-fetch-site') === 'cross-site') fail('Không cho phép gửi yêu cầu từ website khác', 403);
     }
     next();
   });

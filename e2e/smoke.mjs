@@ -4,10 +4,11 @@ import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { createTestApp } from '../test/support/cloud.js';
+import { createTestApp, createTestFrontend } from '../test/support/cloud.js';
 
 const password = randomBytes(16).toString('hex');
-const fixture = await createTestApp({ password });
+const vercel = process.argv.includes('--vercel');
+const fixture = await (vercel ? createTestFrontend : createTestApp)({ password });
 const screenshots = process.argv.includes('--screenshots');
 const capture = async (page, name) => {
   if (!screenshots) return;
@@ -165,8 +166,9 @@ try {
   await page.getByLabel('Mở link cho nhóm truy cập', { exact: true }).uncheck();
   await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
   await page.locator('#pageTitle').getByText('Tổng quan', { exact: true }).waitFor();
-  assert.equal((await visitor.goto(origin + '/t/beta')).status(), 404);
-  await visitor.getByText('Chuyến đi không tồn tại hoặc đã đóng.', { exact: false }).waitFor();
+  assert.equal((await visitor.goto(origin + '/t/beta')).status(), vercel ? 200 : 404);
+  if (vercel) await visitor.locator('#errorMsg').getByText('Không tìm thấy chuyến đi', { exact: false }).waitFor();
+  else await visitor.getByText('Chuyến đi không tồn tại hoặc đã đóng.', { exact: false }).waitFor();
   assert.equal((await visitor.goto(origin + '/t/alpha')).status(), 200);
   await visitor.locator('#hero h1').waitFor();
   const tripStore = fixture.app.locals.store.forTrip(await fixture.app.locals.store.trip('alpha'));
@@ -186,7 +188,7 @@ try {
         panel: rect(panel), scrollbar: getComputedStyle(panel).scrollbarWidth,
         composer: tab === 'comments' ? rect(document.querySelector('#commentForm')) : null };
     }, tab);
-    assert.ok(frame.pageHeight <= frame.viewport + 1, `no outer vertical scroll on ${tab}`);
+    assert.ok(frame.pageHeight <= frame.viewport + 1, `no outer vertical scroll on ${tab}: ${JSON.stringify(frame)}`);
     assert.ok(frame.pageWidth <= frame.viewportWidth, `no outer horizontal scroll on ${tab}`);
     assert.equal(frame.y, 0, `document remains stationary on ${tab}`);
     assert.ok(frame.nav.top >= 0 && frame.nav.bottom <= frame.viewport + 1, `navigation stays on screen on ${tab}`);
