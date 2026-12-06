@@ -1,4 +1,4 @@
-export const productionFrontend = 'https://travel-etua.vercel.app';
+export const productionFrontend = 'https://cungdichoithoi.vercel.app';
 
 export function originConfig(options = {}, env = process.env) {
   const configured = options.publicOrigin !== undefined

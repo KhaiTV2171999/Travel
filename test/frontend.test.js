@@ -10,8 +10,10 @@ import { originConfig, productionFrontend } from '../server/origins.js';
 test('Render allows only the configured production frontend and backend origins', () => {
   const config = originConfig({}, { RENDER: 'true', RENDER_EXTERNAL_URL: 'https://travel-ik8t.onrender.com' });
   assert.equal(config.origins.has(productionFrontend), true);
+  assert.equal(config.origins.has('https://cungdichoithoi.vercel.app'), true);
   assert.equal(config.origins.has('https://travel-ik8t.onrender.com'), true);
-  assert.equal(config.origins.has('https://fake-travel-etua.vercel.app'), false);
+  assert.equal(config.origins.has('https://fake-cungdichoithoi.vercel.app'), false);
+  assert.equal(config.origins.has('https://travel-etua.vercel.app'), false);
   assert.equal(config.secureCookies, true);
   assert.throws(() => originConfig({ allowedOrigins: ['https://example.com/path'] }), /Origin/);
 });

@@ -86,7 +86,7 @@ Render Free có thể ngủ khi ít truy cập; lần mở đầu có thể ch�
 
 Địa chỉ triển khai hiện tại:
 
-- Giao diện: <https://travel-etua.vercel.app>
+- Giao diện: <https://cungdichoithoi.vercel.app>
 - Backend: <https://travel-ik8t.onrender.com>
 
 Repo có `vercel.json` cấu hình giao diện tĩnh. Khi tạo/import project trên Vercel, dùng:
@@ -104,7 +104,7 @@ Repo có `vercel.json` cấu hình giao diện tĩnh. Khi tạo/import project t
 
 Vercel phục vụ HTML/CSS/JS, rewrite `/t/<mã>` vào trang chuyến và `/admin` vào giao diện admin. `/api/*`, `/uploads/*`, `/healthz` được proxy đến Render; trình duyệt vẫn gọi cùng tên miền Vercel nên không cần CORS. Cookie admin là HttpOnly và SameSite Strict, được gửi qua proxy. API không được cache tại CDN. Xem [external rewrites của Vercel](https://vercel.com/docs/routing/rewrites).
 
-Trên Render, khi `RENDER=true`, backend cho phép origin chính thức `https://travel-etua.vercel.app` cùng URL Render. Không cần đổi API URL trong frontend. Nếu dùng domain khác, thêm `ALLOWED_ORIGINS=https://domain-moi` trên Render; có thể ngăn cách nhiều origin bằng dấu phẩy. Không tự cho phép mọi domain `*.vercel.app`; preview deployment cần được thêm riêng khi muốn dùng.
+Trên Render, khi `RENDER=true`, backend cho phép origin chính thức `https://cungdichoithoi.vercel.app` cùng URL Render. Không cần đổi API URL trong frontend. Nếu dùng domain khác, thêm `ALLOWED_ORIGINS=https://domain-moi` trên Render; có thể ngăn cách nhiều origin bằng dấu phẩy. Không tự cho phép mọi domain `*.vercel.app`; preview deployment cần được thêm riêng khi muốn dùng.
 
 Đẩy commit mới lên `main` để cả hai nền tảng deploy lại. Nếu project Vercel chưa tự deploy, chọn **Redeploy** sau khi kiểm tra các thông số trên. Giữ khóa DB, R2 và mật khẩu khởi tạo trong Environment của Render; không đưa chúng vào Vercel hoặc JavaScript trình duyệt.
 
