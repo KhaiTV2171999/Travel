@@ -32,12 +32,13 @@
         <label class="section-picker">Mục quản lý<select id="pageSelect"></select></label>
       </div>
       <nav id="navigation" aria-label="Quản trị"></nav>
+      <a id="viewTripLink" class="view-trip" href="/" target="_blank" rel="noopener">Xem trang chuyến đi ↗</a>
       <div class="sidebar-foot"><span id="username"></span><button id="logout" type="button">Đăng xuất</button></div>
     </aside>
     <main class="main">
-      <header class="topbar"><span id="tripTitle"></span><a id="viewTripLink" href="/" target="_blank" rel="noopener">Xem trang chuyến đi ↗</a></header>
       <div class="content">
-        <div class="page-heading"><div><p class="eyebrow">KHÔNG GIAN QUẢN TRỊ</p><h1 id="pageTitle"></h1><p id="pageNote" class="muted"></p></div><div id="pageActions" class="actions"></div></div>
+        <nav id="pageTabs" class="page-tabs" aria-label="Mục con" hidden></nav>
+        <div class="page-heading"><div><h1 id="pageTitle"></h1><p id="pageNote" class="muted"></p></div><div id="pageActions" class="actions"></div></div>
         <div id="pageError" class="error banner" role="alert" hidden></div>
         <div id="pageContent"></div>
       </div>
@@ -48,7 +49,7 @@
     <form id="recordForm">
       <div id="recordFields" class="form-grid"></div>
       <p id="recordError" class="error" role="alert"></p>
-      <footer><button id="cancelEditor" type="button">Hủy</button><button type="submit" class="primary">Lưu thay đổi</button></footer>
+      <footer><button id="deleteRecord" class="danger" type="button" hidden>Xóa</button><button id="cancelEditor" type="button">Hủy</button><button type="submit" class="primary">Lưu thay đổi</button></footer>
     </form>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>

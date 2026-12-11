@@ -12,8 +12,9 @@ export function publicData(data) {
 
 export function prepareImport(input) {
   const data = input?.ok === true ? input.data : input;
-  if (!data || !data.info || Object.keys(collections).some(kind => !Array.isArray(data[kind]))) fail('File phải chứa info và đầy đủ các danh sách của API data / bản sao lưu');
-  if (Object.keys(collections).some(kind => data[kind].length > 10000)) fail('Mỗi danh sách tối đa 10.000 bản ghi');
+  const rows = kind => data[kind] ?? (collections[kind].optional ? [] : null);
+  if (!data || !data.info || Object.keys(collections).some(kind => !Array.isArray(rows(kind)))) fail('File phải chứa info và đầy đủ các danh sách của API data / bản sao lưu');
+  if (Object.keys(collections).some(kind => rows(kind).length > 10000)) fail('Mỗi danh sách tối đa 10.000 bản ghi');
   const infoInput = { ...data.info };
   for (const key of ['tam_thu', 'thuc_te']) {
     const alias = Object.keys(infoInput).find(k => k === key || k.startsWith(key + '_'));
@@ -22,5 +23,5 @@ export function prepareImport(input) {
       infoInput[key] = typeof value === 'string' ? Number(value.replace(/[^\d]/g, '')) : value;
     }
   }
-  return { info: validateInfo(infoInput), ...Object.fromEntries(Object.keys(collections).map(kind => [kind, data[kind].map(row => validateRecord(kind, row))])) };
+  return { info: validateInfo(infoInput), ...Object.fromEntries(Object.keys(collections).map(kind => [kind, rows(kind).map(row => validateRecord(kind, row))])) };
 }

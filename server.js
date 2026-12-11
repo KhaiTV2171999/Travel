@@ -162,7 +162,7 @@ export async function createApp(options = {}) {
   });
   app.get('/uploads/:slug/:name', resolveTrip(false), async (req, res) => {
     if (!imageName.test(req.params.name)) fail('Không tìm thấy ảnh', 404);
-    await images.serve(req, res, req.trip, req.params.name);
+    await images.serve(req, res, req.trip, req.params.name, Number(req.query.w));
   });
   app.get(['/', '/index.html'], (req, res) => res.sendFile(join(root, 'join.html')));
   app.get(['/t/:slug', '/t/:slug/'], async (req, res) => {
@@ -170,11 +170,11 @@ export async function createApp(options = {}) {
     catch (error) { if (error.status === 404) return res.status(404).sendFile(join(root, 'join.html')); throw error; }
     res.sendFile(join(root, 'index.html'));
   });
-  for (const file of ['styles.css', 'app.js', 'join.js']) {
+  for (const file of ['styles.css', 'app.js', 'join.js', 'estimate.js']) {
     app.get('/' + file, (req, res) => res.sendFile(join(root, file), { maxAge: 0 }));
   }
   app.get(['/admin', '/admin/'], (req, res) => res.sendFile(join(root, 'admin/index.html')));
-  for (const file of ['admin.js', 'admin.css', 'schema.js']) app.get('/admin/' + file, (req, res) => res.sendFile(join(root, 'admin', file)));
+  for (const file of ['admin.js', 'sheet.js', 'admin.css', 'schema.js']) app.get('/admin/' + file, (req, res) => res.sendFile(join(root, 'admin', file)));
   app.use((req, res) => res.status(404).json({ ok: false, error: 'Không tìm thấy trang' }));
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);

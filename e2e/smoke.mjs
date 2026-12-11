@@ -22,7 +22,14 @@ try {
   const page = await context.newPage();
   const go = async (key, label) => {
     if (page.viewportSize().width <= 760) await page.locator('#pageSelect').selectOption(key);
-    else await page.locator('#navigation').getByRole('button', { name: label, exact: true }).click();
+    else {
+      const tab = page.locator(`#pageTabs [data-page="${key}"]`);
+      if (!await tab.isVisible()) {
+        const parent = { rooms: 'Thành viên', info: 'Nội dung chuyến đi', gallery: 'Nội dung chuyến đi', expenses: 'Chi tiêu', trips: 'Cài đặt' }[key] || label;
+        await page.locator('#navigation').getByRole('button', { name: parent, exact: true }).click();
+      }
+      if (await tab.isVisible()) await tab.click();
+    }
     await page.locator('#pageTitle').getByText(label, { exact: true }).waitFor();
   };
   const errors = [];
@@ -45,26 +52,82 @@ try {
   await page.getByLabel('Tạm thu / người lớn (đ)', { exact: true }).fill('2500000');
   const image = await sharp({ create: { width: 1000, height: 650, channels: 3, background: '#438475' } }).png().toBuffer();
   await page.locator('[data-image-field="anh_bia"]').setInputFiles({ name: 'cover.png', mimeType: 'image/png', buffer: image });
-  await page.getByText('Đã tải ảnh. Bấm lưu để sử dụng trong nội dung.', { exact: true }).waitFor();
+  await page.getByText('Đã tải ảnh. Bấm lưu để sử dụng.', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Lưu thông tin chuyến đi' }).click();
   await page.getByText('Đã lưu thông tin chuyến đi', { exact: true }).waitFor();
   await go('members', 'Thành viên');
   await page.getByRole('button', { name: '+ Thêm mới' }).click();
   await page.getByLabel('Tên', { exact: true }).fill('Nguyễn Văn An');
   await page.getByLabel('Xếp phòng', { exact: true }).fill('102');
-  await page.getByLabel('Đã nhận / xác nhận (đ)', { exact: true }).fill('2500000');
+  await page.getByLabel('Đã nhận (đ)', { exact: true }).fill('2500000');
   await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
   await page.locator('#records').getByText('Nguyễn Văn An', { exact: true }).waitFor();
   await go('gallery', 'Album ảnh');
   await page.locator('#albumUpload').setInputFiles([{ name: 'Da Lat.png', mimeType: 'image/png', buffer: image }, { name: 'Ho Xuan Huong.png', mimeType: 'image/png', buffer: image }]);
   await page.getByText('Đã tải 2/2 ảnh', { exact: true }).waitFor();
-  assert.equal(await page.locator('#records tbody tr').count(), 2);
+  assert.equal(await page.locator('#records .media-card').count(), 2);
   await go('expenses', 'Chi tiêu');
   await page.getByRole('button', { name: '+ Thêm mới' }).click();
   await page.getByLabel('Nội dung', { exact: true }).fill('Ăn sáng');
   await page.getByLabel('Số tiền (đ)', { exact: true }).fill('100000');
   await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
   await page.locator('#records').getByText('Ăn sáng', { exact: true }).waitFor();
+  // Dự trù chi phí: nhập thẳng vào bảng, đổi tên nhóm, gán thành viên, dán từ Excel.
+  await go('estimates', 'Dự trù chi phí');
+  const saved = () => page.locator('#saveState').getByText('✓ Đã lưu', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '+ Thêm nhóm', exact: true }).click();
+  await page.keyboard.type('Về trễ');
+  await page.getByRole('button', { name: '+ Thêm khoản', exact: true }).first().click(); // bấm nút ngay khi đang gõ dở vẫn lưu
+  await page.locator('.sheet-detail [data-field=item]:focus').waitFor();
+  await page.keyboard.type('Vé máy bay');
+  for (const value of ['vé', '1.000.000', '2']) { await page.keyboard.press('Tab'); await page.keyboard.type(value); }
+  await page.keyboard.press('Tab');
+  await page.locator('.sheet-detail .sum').first().getByText('2.000.000', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '+ Thêm khoản', exact: true }).nth(1).click();
+  await page.keyboard.type('Trả phòng muộn');
+  for (const value of ['', '1200000', '0,5']) { await page.keyboard.press('Tab'); if (value) await page.keyboard.type(value); }
+  await page.keyboard.press('Enter'); // cuối nhóm → thêm dòng mới
+  await page.waitForFunction(() => document.querySelectorAll('.sheet-detail [data-field=item]').length === 3);
+  const focused = page.locator('.sheet-detail [data-field=item]').last();
+  await focused.evaluate(el => {
+    const data = new DataTransfer(); data.setData('text/plain', 'Ăn tối\tbữa\t250.000\t2\t1\t500.000\tHải sản\r\nTaxi\tchuyến\t100.000\t1\t\t\t\r\n');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await saved();
+  await page.locator('[data-kind=estimateGroups][data-field=name]').fill('Về muộn');
+  await page.keyboard.press('Tab');
+  await saved();
+  await go('members', 'Thành viên');
+  await page.getByLabel('Nhóm của Nguyễn Văn An', { exact: true }).selectOption('Về muộn');
+  await page.getByText('Đã lưu', { exact: true }).waitFor();
+  await go('rooms', 'Ghép phòng');
+  await page.getByRole('button', { name: 'Đưa Nguyễn Văn An ra khỏi phòng', exact: true }).click();
+  await page.getByLabel('Nguyễn Văn An ghép với', { exact: true }).selectOption('alone');
+  await page.getByText('Cần ghép thêm 1', { exact: true }).waitFor();
+  await page.getByLabel('Tên phòng 1', { exact: true }).fill('201');
+  await page.keyboard.press('Tab');
+  await page.getByLabel('Tên phòng 201', { exact: true }).waitFor();
+  await capture(page, 'admin-rooms.png');
+  await go('estimates', 'Dự trù chi phí');
+  const estimate = (await (await page.request.get(origin + '/api/admin/trips/alpha/data')).json()).data;
+  assert.deepEqual(estimate.estimates.map(({ item, group, price, qty, split, note }) => [item, group, price, qty, split, note]), [
+    ['Vé máy bay', '', 1000000, 2, 1, ''], ['Trả phòng muộn', 'Về muộn', 1200000, 0.5, 1, ''],
+    ['Ăn tối', 'Về muộn', 250000, 2, 1, 'Hải sản'], ['Taxi', 'Về muộn', 100000, 1, 0, ''],
+  ]);
+  assert.deepEqual(estimate.estimateGroups.map(g => g.name), ['Về muộn']);
+  assert.equal(estimate.members[0].team, 'Về muộn');
+  assert.equal(estimate.members[0].paid, 2500000);
+  assert.equal(estimate.members[0].room, '201');
+  await page.locator('.sheet-summary').getByText('3.200.000', { exact: true }).first().waitFor();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Xóa Taxi', exact: true }).click();
+  await saved();
+  await page.locator('.sheet-summary').getByText('3.100.000', { exact: true }).first().waitFor();
+  await capture(page, 'admin-estimate.png');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await capture(page, 'admin-estimate-mobile.png');
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'estimate sheet fits mobile width');
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await go('overview', 'Tổng quan');
   await capture(page, 'admin-desktop.png');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -84,7 +147,12 @@ try {
   await visitor.waitForURL(origin + '/t/alpha');
   await visitor.locator('#hero h1').waitFor();
   assert.match(await visitor.locator('#hero h1').textContent(), /Đà Lạt/);
-  assert.equal(await visitor.locator('#hero img').evaluate(img => img.complete && img.naturalWidth > 0), true);
+  assert.equal(await visitor.locator('#hero img').evaluate(async img => { await img.decode(); return img.naturalWidth > 0; }), true);
+  await visitor.locator('[data-subtab="estimate"]').click();
+  await visitor.locator('#estimateBox').getByText('DỰ TRÙ CHI PHÍ CHUYẾN ĐI', { exact: false }).waitFor();
+  await visitor.locator('#estimateBox').getByText('Nguyễn Văn An', { exact: false }).waitFor();
+  assert.equal(await visitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'estimate fits mobile width');
+  await capture(visitor, 'public-estimate.png');
   await visitor.locator('[data-tab="pay"]').click();
   assert.equal(await visitor.locator('#payBox .qr').count(), 0, 'no default QR when not configured');
   await visitor.getByText('Chưa có mã QR chuyển khoản.', { exact: false }).waitFor();
@@ -95,7 +163,7 @@ try {
   await page.getByLabel('Số tài khoản', { exact: true }).fill('0123456789');
   await page.getByLabel('Chủ tài khoản', { exact: true }).fill('TAI KHOAN KIEM THU');
   await page.locator('[data-image-field="anh_qr"]').setInputFiles({ name: 'my-qr.png', mimeType: 'image/png', buffer: image });
-  await page.locator('[data-upload-status="anh_qr"]').getByText('Đã tải ảnh. Bấm lưu để sử dụng trong nội dung.', { exact: true }).waitFor();
+  await page.locator('[data-upload-status="anh_qr"]').getByText('Đã tải ảnh. Bấm lưu để sử dụng.', { exact: true }).waitFor();
   const saveInfo = async () => {
     const response = page.waitForResponse(response => /\/api\/admin\/trips\/[^/]+\/info$/.test(response.url()) && response.request().method() === 'PUT');
     await page.getByRole('button', { name: 'Lưu thông tin chuyến đi' }).click();
@@ -150,6 +218,24 @@ try {
   await page.locator('#pageTitle').getByText('Tổng quan', { exact: true }).waitFor();
   await go('members', 'Thành viên');
   assert.equal(await page.locator('#records tbody tr').count(), 2);
+  // Ghép hai người ở cùng nhau ngay trong danh sách.
+  await page.getByLabel('Trần Bình ghép với', { exact: true }).selectOption({ label: 'Nguyễn Văn An' });
+  await page.getByText('Đã lưu', { exact: true }).waitFor();
+  // Đổi sang ở riêng rồi ghép lại với người đang ở một mình.
+  await page.getByLabel('Trần Bình ghép với', { exact: true }).selectOption('alone');
+  await page.getByLabel('Nguyễn Văn An ghép với', { exact: true }).selectOption({ label: 'Trần Bình' });
+  await page.waitForFunction(() => document.querySelector('[aria-label="Trần Bình ghép với"]').selectedOptions[0].textContent === 'Nguyễn Văn An');
+  await page.getByText('Đã lưu', { exact: true }).waitFor();
+  await page.waitForLoadState('networkidle');
+  await page.reload();
+  await page.locator('#pageTitle').getByText('Tổng quan', { exact: true }).waitFor();
+  const paired = (await (await page.request.get(origin + '/api/admin/trips/alpha/data')).json()).data.members;
+  assert.ok(paired.length === 2 && paired[0].room && paired[0].room === paired[1].room, 'two people are paired in one room');
+  await visitor.goto(origin + '/t/alpha');
+  await visitor.locator('[data-tab="list"]').click();
+  await visitor.locator('#memberList').getByText('Ghép với Trần Bình', { exact: false }).waitFor();
+  await visitor.locator('#memberList').getByText('Ghép với Nguyễn Văn An', { exact: false }).waitFor();
+  await go('members', 'Thành viên');
   for (const width of [360, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `admin member list fits ${width}px`);

@@ -24,6 +24,9 @@
       { "key": "CDN-Cache-Control", "value": "no-store" },
       { "key": "x-vercel-enable-rewrite-caching", "value": "0" }
     ] },
+    { "source": "/uploads/:path*", "headers": [
+      { "key": "x-vercel-enable-rewrite-caching", "value": "1" }
+    ] },
     { "source": "/admin", "headers": [
       { "key": "Cache-Control", "value": "no-store" },
       { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: http:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" }

@@ -1,24 +1,33 @@
 import { collections, infoFields, tripFields } from './schema.js';
+import { createSheet } from './sheet.js';
 
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const money = value => new Intl.NumberFormat('vi-VN').format(value || 0) + ' đ';
+const number = value => new Intl.NumberFormat('vi-VN').format(value || 0);
+const money = value => number(value) + ' đ';
 const state = { csrf: '', data: null, trip: null, trips: [], switching: false, page: 'trips', editing: null, query: '', dirty: false, uploads: 0 };
-const pages = { trips: 'Quản lý chuyến đi', overview: 'Tổng quan', info: 'Thông tin chuyến đi', ...Object.fromEntries(Object.entries(collections).map(([key, def]) => [key, def.label])), media: 'Thư viện ảnh', backup: 'Nhập / xuất dữ liệu chuyến' };
+const sheet = createSheet({ state, api, esc, toast, showError: pageError });
+const pages = { trips: 'Quản lý chuyến đi', overview: 'Tổng quan', info: 'Thông tin chuyến đi', ...Object.fromEntries(Object.entries(collections).map(([key, def]) => [key, def.label])), rooms: 'Ghép phòng', media: 'Ảnh đã tải lên', backup: 'Sao lưu' };
+// Mỗi dòng là một mục trong menu; mục có nhiều trang thì hiện các trang thành tab trên đầu màn hình.
+// "Khái toán" đã được thay bằng Dự trù chi phí, chỉ hiện với chuyến cũ còn dữ liệu.
+const menu = () => [
+  ['Tổng quan', ['overview']],
+  ['Thành viên', ['members', 'rooms', 'comments']],
+  ['Dự trù chi phí', ['estimates']],
+  ['Chi tiêu', ['expenses', ...(state.data?.budget.length ? ['budget'] : [])]],
+  ['Nội dung chuyến đi', ['info', 'schedule', 'guide', 'food', 'hotel', 'gallery']],
+  ['Cài đặt', ['trips', 'media', 'backup']],
+];
 const notes = {
-  trips: 'Mỗi nhóm có mã và link riêng. Dữ liệu của các chuyến được quản lý độc lập.',
-  overview: 'Một nơi để chuẩn bị và theo dõi chuyến đi.', info: 'Thay đổi được hiển thị trên trang người dùng sau khi tải lại.',
-  members: 'Xếp phòng, chỉnh đăng ký và xác nhận số tiền thực nhận. Người lớn đi cùng không bao gồm người đăng ký.',
-  gallery: 'Tải ảnh từ máy hoặc thêm link ảnh cho chuyến đi.',
-  media: 'Ảnh đã tải lên. Chỉ có thể xóa những ảnh chưa được sử dụng.',
-  backup: 'Xuất hoặc nhập nội dung của chuyến đang chọn. Các chuyến khác không thay đổi.',
+  members: 'Chọn người ghép phòng, sửa nhóm, số tiền ngay trong bảng – tự lưu.',
+  rooms: 'Chọn người ở cùng nhau – tự lưu, phòng được tạo tự động.',
+  estimates: 'Gõ thẳng vào ô vàng, tự lưu khi rời ô. Enter xuống dòng, Tab sang ô bên.',
+  media: 'Chỉ xóa được ảnh chưa sử dụng.',
 };
 const columns = {
-  members: ['name', 'adults', 'children', 'room', 'paid', 'claimed'],
-  schedule: ['day', 'time', 'activity', 'place'], guide: ['title', 'content', 'image'],
+  schedule: ['day', 'time', 'activity', 'place', 'image'], guide: ['title', 'content', 'image'],
   food: ['title', 'address', 'image'], hotel: ['title', 'address', 'phone', 'image'],
-  gallery: ['name', 'url'], budget: ['item', 'amount', 'note'],
-  expenses: ['date', 'item', 'group', 'amount', 'payer', 'image'], comments: ['name', 'content', 'time'],
+  budget: ['item', 'amount', 'note'], expenses: ['date', 'item', 'group', 'amount', 'payer', 'image'], comments: ['name', 'content'],
 };
 
 async function api(path, options = {}) {
@@ -58,9 +67,17 @@ async function enter(session) {
   state.csrf = session.csrf;
   $('#username').textContent = session.username;
   $('#boot').hidden = true; $('#loginPage').hidden = true; $('#workspace').hidden = false;
-  $('#navigation').innerHTML = Object.entries(pages).map(([key, label]) => `<button type="button" data-page="${key}">${esc(label)}</button>`).join('');
-  $('#pageSelect').innerHTML = Object.entries(pages).map(([key, label]) => `<option value="${key}">${esc(label)}</option>`).join('');
-  await navigate('trips', true);
+  state.trips = await api('/trips');
+  // Vào thẳng chuyến dùng gần nhất (hoặc chuyến duy nhất), khỏi phải chọn lại mỗi lần.
+  const last = state.trips.find(trip => trip.slug === localStorage.getItem('admin_trip')) || (state.trips.length === 1 ? state.trips[0] : null);
+  if (last) await selectTrip(last.slug, true);
+  if (!state.trip && state.csrf) await navigate('trips', true);
+}
+function renderMenu() {
+  const option = key => `<option value="${key}">${esc(pages[key])}</option>`;
+  $('#navigation').innerHTML = menu().map(([title, keys]) => `<button type="button" data-page="${keys[0]}" aria-current="${keys.includes(state.page) ? 'page' : 'false'}">${esc(title)}</button>`).join('');
+  $('#pageSelect').innerHTML = menu().map(([title, keys]) => keys.length > 1 ? `<optgroup label="${esc(title)}">${keys.map(option).join('')}</optgroup>` : keys.map(option).join('')).join('');
+  $('#pageSelect').value = state.page;
 }
 async function reload() {
   const slug = state.trip.slug;
@@ -71,10 +88,10 @@ async function reload() {
   const listed = state.trips.find(trip => trip.slug === slug);
   if (listed) listed.name = data.info.ten_chuyen_di;
   renderTripSelect();
-  $('#tripTitle').textContent = state.trip.groupName + ' · ' + data.info.ten_chuyen_di;
 }
 function renderTripSelect() {
   $('#tripSelect').innerHTML = '<option value="">Chọn chuyến đi</option>' + state.trips.map(trip => `<option value="${esc(trip.slug)}" ${trip.slug === state.trip?.slug ? 'selected' : ''}>${esc(trip.groupName)} · ${esc(trip.name)}${trip.active ? '' : ' (đã đóng)'}</option>`).join('');
+  renderMenu();
   $('#tripSelect').disabled = !state.trips.length || state.switching;
   document.querySelectorAll('#navigation [data-page]').forEach(button => { button.disabled = state.switching || (!state.trip && button.dataset.page !== 'trips'); });
   $('#pageSelect').disabled = state.switching;
@@ -82,79 +99,110 @@ function renderTripSelect() {
   $('#viewTripLink').href = state.trip ? '/t/' + state.trip.slug : '/';
 }
 async function selectTrip(slug, force = false) {
-  if (state.switching || state.uploads || (!force && !leaveEdits())) { renderTripSelect(); return; }
+  if (state.switching || state.uploads) { renderTripSelect(); return; }
+  await sheet.settle();
+  if (!force && !leaveEdits()) { renderTripSelect(); return; }
   const trip = state.trips.find(trip => trip.slug === slug);
   if (!trip) { renderTripSelect(); return; }
   const previous = state.trip;
   state.switching = true; state.trip = trip; renderTripSelect();
-  try { await reload(); state.dirty = false; await navigate('overview', true); }
+  try { await reload(); state.dirty = false; emptyRooms = []; localStorage.setItem('admin_trip', slug); await navigate('overview', true); }
   catch (error) { state.trip = previous; pageError(error); }
   finally { state.switching = false; renderTripSelect(); }
 }
 async function tripsPage() {
   state.trips = await api('/trips'); renderTripSelect();
+  if (state.page !== 'trips') return;
   $('#pageActions').innerHTML = '<button type="button" class="primary" data-create-trip>+ Tạo chuyến đi</button>';
-  $('#pageContent').innerHTML = state.trips.length ? state.trips.map(trip => `<section class="panel"><h2>${esc(trip.name)}</h2><p class="muted">${esc(trip.groupName)} · ${trip.active ? 'Đang mở' : 'Đã đóng link'}</p><p><code>/t/${esc(trip.slug)}</code></p><div class="actions"><button class="primary" data-select-trip="${esc(trip.slug)}">Quản lý chuyến này</button><button data-edit-trip="${esc(trip.slug)}">Sửa nhóm / trạng thái</button><button data-copy-trip="${esc(trip.slug)}">Sao chép link</button></div></section>`).join('') : '<div class="empty">Chưa có chuyến đi. Tạo chuyến đầu tiên để cấp link riêng cho nhóm.</div>';
+  $('#pageContent').innerHTML = state.trips.length ? state.trips.map(trip => `<section class="panel trip-row"><div><h2>${esc(trip.name)}</h2><p class="muted">${esc(trip.groupName)} · /t/${esc(trip.slug)} · ${trip.active ? 'Đang mở' : 'Đã đóng link'}</p></div><div class="actions">${trip.slug === state.trip?.slug ? '<span class="save-state">Đang chọn</span>' : `<button class="primary" data-select-trip="${esc(trip.slug)}">Chọn chuyến này</button>`}<button data-edit-trip="${esc(trip.slug)}">Sửa</button><button data-copy-trip="${esc(trip.slug)}">Sao chép link</button></div></section>`).join('') : '<div class="empty">Chưa có chuyến đi. Tạo chuyến đầu tiên để cấp link riêng cho nhóm.</div>';
 }
 function openTripEditor(slug) {
   const trip = slug ? state.trips.find(trip => trip.slug === slug) : { active: true };
   state.editing = { key: 'trips', id: slug || null };
+  $('#deleteRecord').hidden = true;
   $('#editorTitle').textContent = slug ? 'Sửa chuyến đi' : 'Tạo chuyến đi cho nhóm';
   $('#recordFields').innerHTML = fieldsHtml(tripFields, trip);
   $('#recordForm').elements.namedItem('slug').readOnly = !!slug;
   $('#recordError').textContent = '';
   $('#editor').showModal();
 }
-function leaveEdits() { return !state.dirty || confirm('Bạn có thay đổi chưa lưu. Bỏ các thay đổi này?'); }
+function leaveEdits() { return !(state.dirty || sheet.unsaved()) || confirm('Bạn có thay đổi chưa lưu. Bỏ các thay đổi này?'); }
 async function navigate(page, force = false) {
   if (state.uploads && !force) return toast('Chờ tải ảnh xong trước khi chuyển mục');
+  await sheet.settle();
   if (!force && !leaveEdits()) return;
+  if (state.trip && sheet.unsaved()) { try { await reload(); } catch (error) { return pageError(error); } }
   if (!state.trip && page !== 'trips') page = 'trips';
   state.dirty = false; state.page = page; state.query = '';
-  $('#pageSelect').value = page;
-  $('#tripTitle').textContent = state.trip && state.data ? state.trip.groupName + ' · ' + state.data.info.ten_chuyen_di : 'Quản trị các chuyến đi';
+  renderTripSelect();
   $('#pageTitle').textContent = pages[page];
-  $('#pageNote').textContent = notes[page] || 'Thêm, sửa hoặc xóa nội dung của chuyến đi.';
+  $('#pageNote').textContent = notes[page] || '';
+  $('#pageNote').hidden = !notes[page];
   $('#pageError').hidden = true; $('#pageActions').innerHTML = '';
-  document.querySelectorAll('[data-page]').forEach(el => el.setAttribute('aria-current', el.dataset.page === page ? 'page' : 'false'));
+  const siblings = (menu().find(([, keys]) => keys.includes(page)) || [null, []])[1];
+  $('#pageTabs').hidden = siblings.length < 2;
+  $('#pageTabs').innerHTML = siblings.map(key => `<button type="button" data-page="${key}" aria-current="${key === page ? 'page' : 'false'}">${esc(pages[key])}</button>`).join('');
   try {
     if (page === 'trips') await tripsPage();
     else if (page === 'overview') overview();
     else if (page === 'info') infoPage();
+    else if (page === 'rooms') roomsPage();
+    else if (page === 'estimates') sheet.render();
     else if (page === 'media') await mediaPage();
     else if (page === 'backup') backupPage();
     else listPage();
   } catch (error) { pageError(error); }
 }
 function overview() {
-  const data = state.data;
-  const adults = data.members.reduce((sum, member) => sum + 1 + member.adults, 0);
-  const children = data.members.reduce((sum, member) => sum + member.children, 0);
-  const received = data.members.reduce((sum, member) => sum + member.paid, 0);
-  const spent = data.expenses.reduce((sum, expense) => sum + expense.amount, 0);
-  const stats = [['Người tham gia', adults + children], ['Đăng ký', data.members.length], ['Đã nhận', money(received)], ['Đã chi', money(spent)]];
-  $('#pageContent').innerHTML = `<div class="stats">${stats.map(([label, value]) => `<article class="stat"><small>${label}</small><strong>${esc(value)}</strong></article>`).join('')}</div>
-    <section class="panel share-panel"><h2>Link của ${esc(state.trip.groupName)}</h2><p class="muted">${state.trip.active ? 'Gửi link này cho thành viên để vào đúng chuyến của nhóm.' : 'Link đang đóng. Mở lại trong Quản lý chuyến đi khi nhóm cần truy cập.'}</p><a href="/t/${esc(state.trip.slug)}" target="_blank" rel="noopener">${esc(location.origin + '/t/' + state.trip.slug)}</a><button type="button" data-copy-trip="${esc(state.trip.slug)}">Sao chép link</button></section>
-    <section class="panel"><h2>Chuyến đi của bạn</h2>
-    ${[['Tên chuyến đi', data.info.ten_chuyen_di], ['Địa điểm', data.info.dia_diem || 'Chưa cập nhật'], ['Ngày đi', data.info.ngay_di || 'Chưa cập nhật'], ['Thành viên', `${adults} người lớn · ${children} trẻ em`], ['Quỹ còn lại', money(received - spent)], ['Tự báo nộp chờ kiểm tra', data.members.filter(m => m.claimed > m.paid).length + ' đăng ký']].map(([label, value]) => `<div class="summary-line"><span>${label}</span><b>${esc(value)}</b></div>`).join('')}</section>
-    <section class="panel"><h2>Chuẩn bị chuyến đi</h2><p class="muted">Cập nhật thông tin, xếp phòng và ghi lại chi phí ngay tại đây.</p><div class="shortcuts"><button data-go="info">Sửa thông tin →</button><button data-go="members">Quản lý thành viên →</button><button data-go="expenses">Ghi chi tiêu →</button><button data-go="gallery">Thêm ảnh →</button></div></section>`;
+  const { members, expenses, estimateGroups, info } = state.data;
+  const adults = members.reduce((sum, member) => sum + 1 + member.adults, 0);
+  const children = members.reduce((sum, member) => sum + member.children, 0);
+  const received = members.reduce((sum, member) => sum + member.paid, 0);
+  const spent = expenses.reduce((sum, expense) => sum + expense.amount, 0);
+  const stats = [['Người tham gia', adults + children, 'members'], ['Đã thu', money(received), 'members'], ['Đã chi', money(spent), 'expenses'], ['Quỹ còn lại', money(received - spent), 'expenses']];
+  const count = test => members.filter(test).length;
+  const claims = count(m => m.claimed > m.paid), rooms = count(m => !m.room), teams = estimateGroups.some(g => !g.people) ? count(m => !m.team) : 0;
+  const todo = [
+    claims && [`${claims} người báo đã nộp tiền, chờ xác nhận`, 'members'],
+    rooms && [`${rooms} đăng ký chưa xếp phòng`, 'rooms'],
+    teams && [`${teams} đăng ký chưa xếp nhóm dự trù`, 'members'],
+    !info.ngay_di && ['Chưa có ngày đi', 'info'],
+    !info.tam_thu && ['Chưa đặt mức tạm thu', 'info'],
+    !info.anh_qr && !info.so_tai_khoan && ['Chưa có tài khoản nhận tiền', 'info'],
+  ].filter(Boolean);
+  $('#pageContent').innerHTML = `<div class="stats">${stats.map(([label, value, page]) => `<button type="button" class="stat" data-go="${page}"><small>${label}</small><strong>${esc(value)}</strong></button>`).join('')}</div>
+    <section class="panel"><h2>Cần làm</h2>${todo.length ? todo.map(([label, page]) => `<button type="button" class="todo" data-go="${page}">${esc(label)}<span>→</span></button>`).join('') : '<p class="muted">Mọi thứ đã xong 👍</p>'}</section>
+    <section class="panel share-panel"><h2>Link gửi cho nhóm</h2>${state.trip.active ? '' : '<p class="muted">Link đang đóng. Mở lại trong Cài đặt.</p>'}<div class="actions"><a href="/t/${esc(state.trip.slug)}" target="_blank" rel="noopener">${esc(location.origin + '/t/' + state.trip.slug)}</a><button type="button" data-copy-trip="${esc(state.trip.slug)}">Sao chép</button></div></section>`;
 }
 
 function fieldsHtml(fields, row = {}) {
-  return Object.entries(fields).map(([key, field]) => {
-    const value = row[key] ?? '';
-    const attrs = `name="${key}" ${field.required ? 'required' : ''} ${field.max && field.type !== 'number' ? `maxlength="${field.max}"` : ''}`;
-    if (field.type === 'checkbox') return `<label class="field checkbox"><input type="checkbox" ${attrs} ${value ? 'checked' : ''}>${esc(field.label)}</label>`;
-    if (field.type === 'textarea') return `<label class="field wide">${esc(field.label)}<textarea ${attrs}>${esc(value)}</textarea></label>`;
-    if (field.type === 'image') return `<div class="field wide"><label>${esc(field.label)}<input type="text" ${attrs} value="${esc(value)}" placeholder="Tải ảnh lên hoặc dán link http(s)"></label>
-      <div class="image-tools"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-image-field="${key}" aria-label="Tải ${esc(field.label)} lên"><img class="image-preview" data-preview="${key}" alt="Xem trước ${esc(field.label)}" ${value ? `src="${esc(value)}"` : 'hidden'}></div><small>JPEG, PNG, WebP, GIF · tối đa 10 MB/ảnh · GIF được lưu thành ảnh tĩnh.</small><small data-upload-status="${key}" role="status"></small></div>`;
-    return `<label class="field">${esc(field.label)}<input type="${field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}" ${attrs} value="${esc(value)}" ${field.type === 'number' ? `min="0" max="${field.max}" step="1"` : ''}></label>`;
+  return Object.entries(fields).filter(([, field]) => !field.hidden).map(([key, field]) => {
+    const value = row[key] ?? field.default ?? '';
+    const heading = field.section ? `<h3 class="form-section">${esc(field.section)}</h3>` : '';
+    const attrs = `name="${key}" ${field.required ? 'required' : ''} ${field.max && !['number', 'decimal'].includes(field.type) ? `maxlength="${field.max}"` : ''}`;
+    const control = () => {
+      if (field.type === 'checkbox') return `<label class="field checkbox"><input type="checkbox" ${attrs} ${value ? 'checked' : ''}>${esc(field.label)}</label>`;
+      if (field.type === 'textarea') return `<label class="field wide">${esc(field.label)}<textarea ${attrs}>${esc(value)}</textarea></label>`;
+      if (field.type === 'image') return `<div class="field wide"><label>${esc(field.label)}<input type="text" ${attrs} value="${esc(value)}" placeholder="Chọn ảnh bên dưới hoặc dán link"></label>
+      <div class="image-tools"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-image-field="${key}" aria-label="Tải ${esc(field.label)} lên"><img class="image-preview" data-preview="${key}" alt="Xem trước ${esc(field.label)}" ${value ? `src="${esc(value)}"` : 'hidden'}></div><small data-upload-status="${key}" role="status"></small></div>`;
+      if (field.suggest) return `<label class="field">${esc(field.label)}<select ${attrs}>${groupOptions(value)}</select></label>`;
+      if (field.money) return `<label class="field">${esc(field.label)}<input type="text" inputmode="numeric" data-money ${attrs} value="${value ? number(value) : ''}" placeholder="0" autocomplete="off"></label>`;
+      return `<label class="field">${esc(field.label)}<input type="${['number', 'date'].includes(field.type) ? field.type : 'text'}" ${attrs} value="${esc(value)}" ${field.type === 'number' ? `min="0" max="${field.max}" step="1"` : ''}></label>`;
+    };
+    return heading + control();
   }).join('');
 }
-function readForm(form, fields) {
+function groupOptions(value) {
+  const names = [...new Set([...state.data.estimateGroups.map(group => group.name), value].filter(Boolean))];
+  return `<option value="">— Chưa xếp —</option>${names.map(name => `<option ${name === value ? 'selected' : ''}>${esc(name)}</option>`).join('')}`;
+}
+const small = (url, w) => /^\/uploads\//.test(url) ? url + '?w=' + w : url; // ảnh thu nhỏ
+const digits = value => Number(String(value).replace(/\D/g, '') || 0);
+function readForm(form, fields, row = {}) {
   return Object.fromEntries(Object.entries(fields).map(([key, field]) => {
     const input = form.elements.namedItem(key);
-    return [key, field.type === 'checkbox' ? input.checked : field.type === 'number' ? Number(input.value || 0) : input.value];
+    if (!input) return [key, row[key]]; // trường ẩn giữ nguyên giá trị cũ
+    return [key, field.type === 'checkbox' ? input.checked : field.money ? digits(input.value) : field.type === 'number' ? Number(input.value || 0) : input.value];
   }));
 }
 function infoPage() {
@@ -162,30 +210,127 @@ function infoPage() {
 }
 function listPage() {
   const key = state.page;
-  $('#pageActions').innerHTML = `<button class="primary" type="button" data-add>+ Thêm mới</button>${key === 'gallery' ? '<input class="file-picker" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple id="albumUpload" aria-label="Tải nhiều ảnh vào album">' : ''}`;
-  $('#pageContent').innerHTML = '<input class="search" id="search" placeholder="Tìm trong danh sách…" aria-label="Tìm kiếm"><div id="records"></div>';
+  $('#pageActions').innerHTML = key === 'comments' ? '' : key === 'gallery' ? '<button type="button" data-add>+ Thêm bằng link</button><label class="upload-button">+ Tải ảnh lên<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple id="albumUpload" aria-label="Tải nhiều ảnh vào album"></label>'
+    : '<button class="primary" type="button" data-add>+ Thêm mới</button>';
+  // Danh sách ngắn thì không cần ô tìm kiếm.
+  $('#pageContent').innerHTML = `${state.data[key].length > 10 && key !== 'gallery' ? '<input class="search" id="search" placeholder="Tìm…" aria-label="Tìm kiếm">' : ''}<div id="records"></div>`;
   renderRecords();
 }
+const showDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) ? value.split('-').reverse().join('/') : value;
 function renderRecords() {
-  const key = state.page, def = collections[key];
-  const rows = state.data[key].filter(row => Object.values(row).some(value => String(value).toLocaleLowerCase('vi').includes(state.query)));
-  if (!rows.length) { $('#records').innerHTML = `<div class="empty">${state.query ? 'Không có kết quả phù hợp.' : 'Chưa có dữ liệu. Chọn “Thêm mới” để bắt đầu.'}</div>`; return; }
-  const keys = columns[key];
-  const cell = (fieldKey, row) => {
-    const field = def.fields[fieldKey], value = row[fieldKey];
-    if (field.type === 'image') return value ? `<img class="thumb" src="${esc(value)}" alt="${esc(row.title || row.name || row.item || '')}" loading="lazy">` : '—';
-    if (['paid', 'claimed', 'amount'].includes(fieldKey)) return esc(money(value));
-    return esc(String(value ?? '').slice(0, 140)) || '—';
-  };
-  $('#records').innerHTML = `<div class="table-wrap"><table><thead><tr>${keys.map(k => `<th>${esc(def.fields[k].label)}</th>`).join('')}<th>Thao tác</th></tr></thead><tbody>${rows.map(row => `<tr>${keys.map(k => `<td data-label="${esc(def.fields[k].label)}">${cell(k, row)}</td>`).join('')}<td class="cell-actions"><div class="row-actions"><button type="button" data-edit="${row.id}">Sửa</button><button type="button" class="danger" data-delete="${row.id}">Xóa</button></div></td></tr>`).join('')}</tbody></table></div><p class="count">${rows.length} / ${state.data[key].length} bản ghi</p>`;
-}
-function openEditor(id) {
   const key = state.page;
-  const row = id ? state.data[key].find(r => r.id === Number(id)) : {};
-  state.editing = { key, id: id ? Number(id) : null };
-  $('#editorTitle').textContent = (id ? 'Chỉnh sửa · ' : 'Thêm · ') + collections[key].label;
+  const rows = state.data[key].filter(row => Object.values(row).some(value => String(value).toLocaleLowerCase('vi').includes(state.query)));
+  if (!rows.length) { $('#records').innerHTML = `<div class="empty">${state.query ? 'Không có kết quả phù hợp.' : key === 'comments' ? 'Chưa có bình luận.' : 'Chưa có dữ liệu.'}</div>`; return; }
+  if (key === 'gallery') { $('#records').innerHTML = `<div class="media-grid">${rows.map(row => `<article class="media-card"><img src="${esc(small(row.url, 480))}" alt="${esc(row.name)}" loading="lazy"><div><p>${esc(row.name)}</p><button type="button" data-edit="${row.id}">Sửa</button></div></article>`).join('')}</div>`; return; }
+  const { head, cells, span, between = () => '', total } = key === 'members' ? memberTable() : recordTable(key);
+  $('#records').innerHTML = `<div class="table-wrap"><table class="table-${key}"><thead><tr>${head.map(label => `<th>${esc(label)}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map((row, i) => `${between(row, rows[i - 1], span)}<tr data-record="${row.id}">${cells(row).map((cell, j) => `<td data-label="${esc(head[j])}"${cell === '—' ? ' class="none"' : ''}>${cell}</td>`).join('')}<td class="cell-actions">${key === 'comments' ? `<button type="button" class="danger" data-delete="${row.id}">Xóa</button>` : `<button type="button" data-edit="${row.id}">Sửa</button>`}</td></tr>`).join('')}</tbody></table></div>
+    ${total ? `<p class="count">${total(rows)}</p>` : ''}`;
+}
+/* ---------- Ghép phòng ---------- */
+let emptyRooms = []; // phòng vừa thêm, chưa có ai nên chưa lưu
+function roomsPage() {
+  const { members } = state.data;
+  const rooms = new Map();
+  members.forEach(m => { const key = m.room.trim(); if (key) rooms.set(key, [...(rooms.get(key) || []), m]); });
+  emptyRooms = emptyRooms.filter(name => !rooms.has(name));
+  emptyRooms.forEach(name => rooms.set(name, []));
+  const names = [...rooms.keys()].sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+  const label = name => /^\d+$/.test(name) ? 'Phòng ' + name : name;
+  const size = m => `${1 + m.adults} NL${m.children ? ` + ${m.children} TE` : ''}`;
+  const waiting = members.filter(m => !m.room.trim());
+  $('#pageActions').innerHTML = '<button type="button" class="primary" data-room-new>+ Thêm phòng</button>';
+  $('#pageContent').innerHTML = `<section class="panel"><h2>Chưa ghép <small class="muted">(${waiting.length})</small></h2>${waiting.length ? `<ul class="room-people">${waiting.map(m => `<li><span><b>${esc(m.name)}</b> <small>${size(m)}</small></span>${roommateSelect(m)}</li>`).join('')}</ul>` : '<p class="muted">Mọi người đều đã được ghép 👍</p>'}</section>
+    <div class="room-grid">${names.map(name => {
+      const people = rooms.get(name), adults = people.reduce((sum, m) => sum + 1 + m.adults, 0);
+      const status = !adults ? ['Phòng trống', ''] : adults === 1 ? ['Cần ghép thêm 1', 'warn'] : [adults + ' người lớn', adults > 2 ? 'warn' : 'ok'];
+      return `<section class="room-card"><header><input value="${esc(name)}" maxlength="500" data-room-name="${esc(name)}" aria-label="Tên phòng ${esc(name)}"><span class="room-state ${status[1]}">${status[0]}</span></header>
+        <ul class="room-people">${people.map(m => `<li><span><b>${esc(m.name)}</b> <small>${size(m)}</small></span><button type="button" data-room-out="${m.id}" aria-label="Đưa ${esc(m.name)} ra khỏi phòng">✕</button></li>`).join('')}</ul>
+        ${waiting.length ? `<select data-room-add="${esc(name)}" aria-label="Thêm người vào ${esc(label(name))}"><option value="">+ Thêm người…</option>${waiting.map(m => `<option value="${m.id}">${esc(m.name)} (${size(m)})</option>`).join('')}</select>` : ''}</section>`;
+    }).join('')}</div>`;
+}
+function newRoom() {
+  const used = new Set([...state.data.members.map(m => m.room.trim()), ...emptyRooms]);
+  let n = 1; while (used.has(String(n))) n++;
+  emptyRooms.push(String(n)); return String(n);
+}
+const roommates = member => state.data.members.filter(m => m !== member && member.room.trim() && m.room.trim() === member.room.trim());
+// Chọn người ở cùng. Chọn người đang ghép với người khác thì tách họ ra ở cặp mới.
+function roommateSelect(member) {
+  const mates = roommates(member), room = member.room.trim();
+  const free = state.data.members.filter(m => m !== member && !roommates(m).length);
+  const taken = state.data.members.filter(m => m !== member && !mates.includes(m) && roommates(m).length);
+  const option = m => `<option value="${m.id}">${esc(m.name)}${m.adults + m.children ? ` (${1 + m.adults + m.children} người)` : ''}</option>`;
+  const others = [...(mates.length > 1 ? mates : []), ...taken];
+  const now = mates.length ? `<option value="keep" selected>${mates.map(m => esc(m.name)).join(', ')}</option>` : '';
+  return `<select class="mate" data-mate-for="${member.id}" aria-label="${esc(member.name)} ghép với"><option value="">— Chưa ghép —</option>${now}<option value="alone" ${room && !mates.length ? 'selected' : ''}>Ở riêng một phòng</option>${free.map(option).join('')}${others.length ? `<optgroup label="Đổi cặp (đang ở với người khác)">${others.map(option).join('')}</optgroup>` : ''}</select>`;
+}
+function pairUp(id, value) {
+  const a = state.data.members.find(m => m.id === Number(id)), changed = [a];
+  if (value === 'keep') return;
+  if (!value) a.room = '';
+  else if (value === 'alone') a.room = newRoom();
+  else {
+    const b = state.data.members.find(m => m.id === Number(value));
+    if (roommates(b).length) { b.room = a.room = newRoom(); changed.push(b); }
+    else if (!b.room.trim()) { b.room = a.room.trim() && !roommates(a).length ? a.room.trim() : newRoom(); changed.push(b); }
+    a.room = b.room.trim();
+  }
+  if (state.page === 'members') renderRecords(); else roomsPage();
+  changed.forEach(saveMember);
+}
+function moveToRoom(id, room) {
+  const row = state.data.members.find(m => m.id === Number(id));
+  row.room = room; roomsPage(); saveMember(row);
+}
+function roomChange(input) {
+  if (input.dataset.mateFor) pairUp(input.dataset.mateFor, input.value);
+  else if (input.dataset.roomAdd) moveToRoom(input.value, input.dataset.roomAdd);
+  else if (input.dataset.roomName) {
+    const old = input.dataset.roomName, name = input.value.trim();
+    const people = state.data.members.filter(m => m.room.trim() === old);
+    if (!name || emptyRooms.includes(name) || state.data.members.some(m => m.room.trim() === name && name !== old)) { toast(name ? 'Tên phòng này đã có' : 'Tên phòng không được để trống'); input.value = old; return; }
+    emptyRooms = emptyRooms.map(other => other === old ? name : other);
+    people.forEach(m => { m.room = name; saveMember(m); });
+    roomsPage();
+  }
+}
+function memberTable() {
+  const teams = state.data.estimateGroups.length > 0;
+  const inline = (row, key, html) => html.replace(/^<(\w+)/, `<$1 class="inline" data-inline="${key}" data-id="${row.id}"`);
+  return {
+    head: ['Tên', 'Người đi', ...(teams ? ['Nhóm'] : []), 'Ghép với', 'Đã nộp (đ)'],
+    cells: row => [
+      `${esc(row.name)}${row.note ? `<small>${esc(row.note)}</small>` : ''}`,
+      `${1 + row.adults} NL${row.children ? ` + ${row.children} TE` : ''}`,
+      ...(teams ? [inline(row, 'team', `<select aria-label="Nhóm của ${esc(row.name)}">${groupOptions(row.team)}</select>`)] : []),
+      roommateSelect(row),
+      inline(row, 'paid', `<input aria-label="Tiền đã nộp của ${esc(row.name)}" data-money inputmode="numeric" value="${row.paid ? number(row.paid) : ''}" placeholder="0" autocomplete="off">`)
+        + (row.claimed > row.paid ? `<button type="button" class="claim" data-confirm-paid="${row.id}">Báo nộp ${number(row.claimed)} – Xác nhận</button>` : ''),
+    ],
+    total: rows => `${rows.length} đăng ký · ${rows.reduce((sum, row) => sum + 1 + row.adults + row.children, 0)} người · đã thu ${money(rows.reduce((sum, row) => sum + row.paid, 0))}`,
+  };
+}
+function recordTable(key) {
+  const { fields } = collections[key];
+  const group = key === 'schedule'; // lịch trình: gom theo ngày
+  const keys = columns[key].filter(k => !(group && k === 'day'));
+  const amount = keys.includes('amount') ? 'amount' : null;
+  return {
+    head: keys.map(k => fields[k].short || fields[k].label), span: keys.length + 1,
+    cells: row => keys.map(k => fields[k].type === 'image' ? row[k] ? `<img class="thumb" src="${esc(small(row[k], 240))}" alt="" loading="lazy">` : '—'
+      : fields[k].money ? esc(money(row[k])) : esc(showDate(String(row[k] ?? '').slice(0, 140))) || '—'),
+    between: (row, previous, span) => group && row.day !== previous?.day ? `<tr class="day"><th colspan="${span}">${esc(showDate(row.day))}<button type="button" data-add data-day="${esc(row.day)}">+ Thêm vào ngày này</button></th></tr>` : '',
+    total: amount && (rows => `Tổng: ${money(rows.reduce((sum, row) => sum + row.amount, 0))}`),
+  };
+}
+function openEditor(id, preset = {}) {
+  const key = state.page;
+  const row = id ? state.data[key].find(r => r.id === Number(id)) : preset;
+  state.editing = { key, id: id ? Number(id) : null, row };
+  $('#editorTitle').textContent = (id ? 'Sửa · ' : 'Thêm · ') + collections[key].label;
   $('#recordFields').innerHTML = fieldsHtml(collections[key].fields, row);
   $('#recordError').textContent = '';
+  $('#deleteRecord').hidden = !id; $('#deleteRecord').disabled = false; $('#deleteRecord').dataset.delete = id || '';
   $('#editor').showModal();
 }
 function closeEditor() { if (state.uploads) return toast('Chờ tải ảnh lên xong trước khi đóng'); $('#editor').close(); state.editing = null; $('#recordFields').replaceChildren(); }
@@ -200,15 +345,15 @@ function uploadBusy(delta) {
   document.querySelectorAll('button[type=submit]').forEach(button => { button.disabled = state.uploads > 0; });
 }
 async function mediaPage() {
-  $('#pageActions').innerHTML = '<input class="file-picker" id="mediaUpload" type="file" accept="image/jpeg,image/png,image/webp,image/gif" multiple aria-label="Tải ảnh vào thư viện">';
+  $('#pageActions').innerHTML = '';
   $('#pageContent').innerHTML = '<p class="muted">Đang tải thư viện…</p>';
   const files = await api('/uploads');
   if (state.page !== 'media') return;
-  $('#pageContent').innerHTML = files.length ? `<div class="media-grid">${files.map(file => `<article class="media-card"><img src="${esc(file.url)}" alt="Ảnh đã tải lên" loading="lazy"><div><p>${Math.round(file.size / 1024)} KB · ${file.used ? 'Đang sử dụng' : 'Chưa sử dụng'}</p><code>${esc(file.url)}</code><div class="actions"><button data-copy="${esc(file.url)}">Sao chép link</button>${file.used ? '' : `<button class="danger" data-remove-media="${esc(file.name)}">Xóa</button>`}</div></div></article>`).join('')}</div>` : '<div class="empty">Chưa có ảnh tải lên. Chọn ảnh từ máy để thêm vào thư viện.</div>';
+  $('#pageContent').innerHTML = files.length ? `<div class="media-grid">${files.map(file => `<article class="media-card"><img src="${esc(small(file.url, 480))}" alt="Ảnh đã tải lên" loading="lazy"><div><p>${Math.round(file.size / 1024)} KB · ${file.used ? 'Đang sử dụng' : 'Chưa sử dụng'}</p><div class="actions"><button data-copy="${esc(file.url)}">Sao chép link</button>${file.used ? '' : `<button class="danger" data-remove-media="${esc(file.name)}">Xóa</button>`}</div></div></article>`).join('')}</div>` : '<div class="empty">Chưa có ảnh tải lên. </div>';
 }
 function backupPage() {
-  $('#pageContent').innerHTML = `<section class="panel"><h2>Xuất dữ liệu chuyến đang chọn</h2><p class="muted">File JSON chỉ chứa thông tin, danh sách và đường dẫn ảnh của chuyến này. Nội dung ảnh được lưu riêng.</p><a href="/api/admin/trips/${encodeURIComponent(state.trip.slug)}/export" download>Tải JSON ↓</a></section>
-    <section class="panel"><h2>Nhập dữ liệu cho chuyến này</h2><p class="muted">Chọn file JSON đã xuất từ app. Nội dung của chuyến đang chọn sẽ được thay thế; dữ liệu các nhóm khác được giữ nguyên.</p><label>Chọn file JSON<input type="file" id="importFile" accept="application/json,.json"></label><p class="muted">File JSON chứa đường dẫn ảnh, không chứa file ảnh. Ảnh vẫn cần tồn tại trong kho ảnh của chuyến này.</p></section>`;
+  $('#pageContent').innerHTML = `<section class="panel"><h2>Tải bản sao lưu</h2><p class="muted">Gồm toàn bộ nội dung của chuyến đang chọn, không gồm file ảnh.</p><a href="/api/admin/trips/${encodeURIComponent(state.trip.slug)}/export" download>Tải JSON ↓</a></section>
+    <section class="panel"><h2>Khôi phục từ bản sao lưu</h2><p class="muted">Thay thế toàn bộ nội dung của chuyến đang chọn bằng file đã tải.</p><label>Chọn file JSON<input type="file" id="importFile" accept="application/json,.json"></label></section>`;
 }
 
 $('#loginForm').addEventListener('submit', async event => {
@@ -222,6 +367,7 @@ $('#loginForm').addEventListener('submit', async event => {
   finally { restore(); }
 });
 $('#logout').addEventListener('click', async () => {
+  await sheet.settle();
   if (!leaveEdits()) return;
   try { await api('/logout', { method: 'POST' }); showLogin(); } catch (error) { pageError(error); }
 });
@@ -239,11 +385,18 @@ $('#recordForm').addEventListener('submit', async event => {
       closeEditor(); state.trips = await api('/trips'); await selectTrip(trip.slug, true); toast(id ? 'Đã cập nhật chuyến đi' : 'Đã tạo chuyến đi và link riêng cho nhóm');
       return;
     }
-    await api('/records/' + key + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', body: JSON.stringify(readForm(event.currentTarget, collections[key].fields)) });
-    closeEditor(); await reload(); renderRecords(); toast('Đã lưu thay đổi');
+    const record = readForm(event.currentTarget, collections[key].fields, state.editing.row);
+    if (key === 'members') record.family = record.adults + record.children > 0;
+    await api('/records/' + key + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', body: JSON.stringify(record) });
+    closeEditor(); await reload(); listPage(); toast('Đã lưu thay đổi');
   } catch (error) { $('#recordError').textContent = error.message; }
   finally { restore(); }
 });
+async function saveMember(row) {
+  await sheet.save('members', row);
+  if (!row.unsaved) toast('Đã lưu');
+  if (state.page === 'members' && !document.activeElement?.dataset.inline) renderRecords();
+}
 document.addEventListener('submit', async event => {
   if (event.target.id !== 'infoForm') return;
   event.preventDefault(); if (state.uploads) return;
@@ -255,12 +408,23 @@ document.addEventListener('submit', async event => {
   finally { restore(); }
 });
 document.addEventListener('input', event => {
+  if (event.target.hasAttribute('data-money')) { // 2500000 → 2.500.000 ngay khi gõ
+    const input = event.target, right = input.value.length - input.selectionEnd, value = digits(input.value);
+    input.value = value ? number(value) : '';
+    const caret = Math.max(0, input.value.length - right); input.setSelectionRange(caret, caret);
+  }
   if (event.target.id === 'search') { state.query = event.target.value.toLocaleLowerCase('vi'); renderRecords(); }
   if (event.target.closest('#infoForm')) state.dirty = true;
 });
 document.addEventListener('change', async event => {
   const input = event.target;
   if (input.id === 'pageSelect') { await navigate(input.value); $('#pageSelect').value = state.page; }
+  else if (input.dataset.mateFor || input.dataset.roomAdd || input.dataset.roomName) roomChange(input);
+  else if (input.dataset.inline && state.data?.members) {
+    const row = state.data.members.find(member => member.id === Number(input.dataset.id));
+    row[input.dataset.inline] = input.hasAttribute('data-money') ? digits(input.value) : input.value.trim();
+    saveMember(row);
+  }
   else if (input.id === 'tripSelect') { await selectTrip(input.value); }
   else if (input.dataset.imageField && input.files[0]) {
     const key = input.dataset.imageField, form = input.closest('form');
@@ -272,7 +436,7 @@ document.addEventListener('change', async event => {
       const preview = form.querySelector(`[data-preview="${key}"]`); preview.src = url; preview.hidden = false;
       if (state.editing?.key === 'gallery' && !form.elements.namedItem('name').value) form.elements.namedItem('name').value = file.name.replace(/\.[^.]+$/, '');
       if (form.id === 'infoForm') state.dirty = true;
-      status.textContent = 'Đã tải ảnh. Bấm lưu để sử dụng trong nội dung.';
+      status.textContent = 'Đã tải ảnh. Bấm lưu để sử dụng.';
     } catch (error) { status.textContent = error.message; }
     finally { input.disabled = false; uploadBusy(-1); input.value = ''; }
   } else if (['albumUpload', 'mediaUpload'].includes(input.id) && input.files.length) {
@@ -318,13 +482,20 @@ document.addEventListener('click', async event => {
       return;
     }
     if (target.dataset.page || target.dataset.go) return await navigate(target.dataset.page || target.dataset.go);
-    if (target.hasAttribute('data-add')) return openEditor();
+    if (target.hasAttribute('data-add')) return openEditor(null, target.dataset.day ? { day: target.dataset.day } : {});
+    if (target.hasAttribute('data-room-new')) { newRoom(); return roomsPage(); }
+    if (target.dataset.roomOut) return moveToRoom(target.dataset.roomOut, '');
+    if (target.dataset.confirmPaid) {
+      const row = state.data.members.find(member => member.id === Number(target.dataset.confirmPaid));
+      row.paid = row.claimed; renderRecords(); return saveMember(row);
+    }
     if (target.dataset.edit) return openEditor(target.dataset.edit);
     if (target.dataset.delete) {
-      if (!confirm('Xóa bản ghi này?')) return;
+      if (!confirm('Xóa mục này?')) return;
       target.disabled = true;
       await api('/records/' + state.page + '/' + target.dataset.delete, { method: 'DELETE' });
-      await reload(); renderRecords(); toast('Đã xóa bản ghi');
+      if ($('#editor').open) closeEditor();
+      await reload(); listPage(); toast('Đã xóa');
     }
     if (target.dataset.removeMedia) {
       if (!confirm('Xóa vĩnh viễn ảnh này khỏi kho ảnh của chuyến?')) return;
@@ -339,7 +510,7 @@ document.addEventListener('click', async event => {
     }
   } catch (error) { pageError(error); target.disabled = false; }
 });
-window.addEventListener('beforeunload', event => { if (state.dirty || state.uploads) { event.preventDefault(); event.returnValue = ''; } });
+window.addEventListener('beforeunload', event => { if (state.dirty || state.uploads || sheet.busy() || sheet.unsaved()) { event.preventDefault(); event.returnValue = ''; } });
 
 try { await enter(await api('/session')); }
 catch (error) { showLogin(); if (error.message !== 'Vui lòng đăng nhập admin') $('#loginError').textContent = error.message; }

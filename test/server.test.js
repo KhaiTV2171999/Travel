@@ -74,6 +74,14 @@ test('API, admin, uploads, imports and persistence (PostgreSQL + R2)', async t =
       const image = await fetch(base + imageUrl);
       assert.equal(image.status, 200); assert.match(image.headers.get('content-type'), /image\/webp/);
       assert.equal((await sharp(Buffer.from(await image.arrayBuffer())).metadata()).width, 100);
+      const large = await sharp({ create: { width: 1000, height: 500, channels: 3, background: '#338877' } }).png().toBuffer();
+      const largeUrl = (await request('/api/admin/uploads', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: large }, true)).body.data.url;
+      for (const [query, height] of [['?w=240', 240], ['?w=240', 240], ['?w=7', 500], ['', 500]]) {
+        const thumb = await fetch(base + largeUrl + query);
+        assert.equal((await sharp(Buffer.from(await thumb.arrayBuffer())).metadata()).height, height, 'thumbnail ' + query);
+      }
+      assert.equal((await request('/api/admin/uploads/' + largeUrl.split('/').at(-1), { method: 'DELETE' }, true)).status, 200);
+      assert.equal((await fetch(base + largeUrl + '?w=240')).status, 404, 'deleted image has no cached thumbnail');
       const saved = await request('/api/admin/records/gallery', { method: 'POST', body: JSON.stringify({ name: 'Test photo', url: imageUrl }) }, true);
       assert.equal(saved.status, 201);
       const library = await request('/api/admin/uploads', {}, true);

@@ -30,10 +30,10 @@ App tạo bảng PostgreSQL và tài khoản admin khi kết nối lần đầu 
 
 ## Mỗi nhóm một chuyến đi
 
-1. Đăng nhập `/admin` → **Quản lý chuyến đi → Tạo chuyến đi**.
+1. Đăng nhập `/admin` → **Cài đặt → Quản lý chuyến đi → Tạo chuyến đi**.
 2. Điền tên nhóm, tên chuyến và mã (ví dụ `nhom-a-da-nang`). Mã dùng trong link và không đổi sau khi tạo.
 3. App cấp link `/t/nhom-a-da-nang`. Dùng nút **Sao chép link** để gửi cho nhóm.
-4. Chọn chuyến từ bộ chọn của admin để sửa thông tin, thành viên, lịch trình, ảnh và thu chi của đúng chuyến đó.
+4. Chọn chuyến từ bộ chọn của admin để sửa thông tin, thành viên, lịch trình, ảnh và thu chi của đúng chuyến đó. Dự trù chi phí: tạo nhóm (VD: Về sớm / Về muộn) và nhập khoản chi ngay trong bảng **Dự trù chi phí** (tự lưu, dán được từ Excel), gán từng người vào nhóm ở **Thành viên**; công thức nằm trong `estimate.js`.
 5. Muốn tạm ngừng truy cập, vào **Sửa nhóm / trạng thái** và bỏ **Mở link cho nhóm truy cập**. Admin vẫn quản lý được chuyến đã đóng.
 
 Trang `/` cho nhập mã chuyến; không công khai danh sách nhóm. Người có mã hoặc link truy cập được chuyến đang mở, chưa có đăng nhập riêng cho thành viên. Admin quản lý tất cả các chuyến. Mã chuyến là đường dẫn truy cập, không phải cơ chế xác thực danh tính.

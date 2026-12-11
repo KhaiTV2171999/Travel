@@ -40,8 +40,12 @@ export function validate(fields, input) {
       if (value != null && typeof value !== 'boolean') fail(field.label + ' phải là true/false');
       output[key] = value === true;
     } else if (field.type === 'number') {
-      const num = value === '' || value == null ? 0 : Number(value);
+      const num = value === '' || value == null ? field.default ?? 0 : Number(value);
       if (typeof value === 'boolean' || (value != null && typeof value === 'object') || !Number.isSafeInteger(num) || num < 0 || num > field.max) fail(field.label + ' phải là số nguyên từ 0 đến ' + field.max);
+      output[key] = num;
+    } else if (field.type === 'decimal') {
+      const num = value === '' || value == null ? field.default : Number(value);
+      if (!['number', 'string', 'undefined'].includes(typeof value) && value !== null || !Number.isFinite(num) || num < 0 || num > field.max) fail(field.label + ' phải là số từ 0 đến ' + field.max);
       output[key] = num;
     } else {
       if (value != null && typeof value !== 'string') fail(field.label + ' phải là chuỗi');

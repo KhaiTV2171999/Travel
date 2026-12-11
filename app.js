@@ -3,8 +3,18 @@ const TRIP_SLUG = location.pathname.match(/^\/t\/([a-z0-9-]+)/)?.[1] || '';
 const API_URL = '/api/trips/' + encodeURIComponent(TRIP_SLUG);
 
 // Theo visual viewport khi thanh địa chỉ hoặc bàn phím làm thay đổi vùng hiển thị.
-const fitViewport = () => document.documentElement.style.setProperty('--app-height', (window.visualViewport?.height || window.innerHeight) + 'px');
-fitViewport();
+// Gộp vào một khung hình: bàn phím trượt lên phát rất nhiều sự kiện resize liên tiếp.
+let viewportFrame = 0;
+let viewportHeight = 0;
+const applyViewport = () => {
+  viewportFrame = 0;
+  const height = Math.round(window.visualViewport?.height || window.innerHeight);
+  if (height === viewportHeight) return;
+  viewportHeight = height;
+  document.documentElement.style.setProperty('--app-height', height + 'px');
+};
+const fitViewport = () => { viewportFrame ||= requestAnimationFrame(applyViewport); };
+applyViewport();
 window.addEventListener('resize', fitViewport, { passive: true });
 window.visualViewport?.addEventListener('resize', fitViewport, { passive: true });
 
@@ -15,8 +25,11 @@ const state = { data: null, tab: 'trip', subtab: 'overview' };
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').trim();
+// Ảnh nhỏ thì tải bản thu nhỏ, bấm vào mới mở ảnh gốc
+const thumb = (url, w) => /^\/uploads\//.test(url) ? url.split('?')[0] + '?w=' + w : String(url || '').replace(/sz=w\d+/, 'sz=w' + w);
 const parseMoney = v => Number(String(v || '').replace(/[^\d]/g, '')) || 0;
-const money = n => new Intl.NumberFormat('vi-VN').format(n) + ' đ';
+const vnd = new Intl.NumberFormat('vi-VN');
+const money = n => vnd.format(n) + ' đ';
 const store = {
   get(k) { try { return localStorage.getItem(TRIP_SLUG + ':' + k) || ''; } catch (e) { return ''; } },
   set(k, v) { try { localStorage.setItem(TRIP_SLUG + ':' + k, v); } catch (e) { /* bỏ qua */ } },
@@ -38,29 +51,74 @@ function call(fn, arg) {
     let j;
     try { j = await r.json(); }
     catch { throw new Error('Chuyến đi đang khởi động hoặc tạm gián đoạn. Bạn thử lại sau nhé.'); }
-    if (!r.ok || !j.ok) throw new Error(j.error || 'Chưa tải được dữ liệu, vui lòng thử lại.');
+    if (!r.ok || !j.ok) throw Object.assign(new Error(j.error || 'Chưa tải được dữ liệu, vui lòng thử lại.'), { status: r.status });
     return j.data;
   }, () => { throw new Error('Kiểm tra kết nối mạng rồi thử lại nhé.'); });
 }
 
-function load() {
-  $('#loading').hidden = false;
+// Bản dữ liệu lần trước được lưu trên máy để mở app là thấy ngay, kể cả khi máy chủ đang khởi động.
+const cache = {
+  read() { try { return JSON.parse(store.get('cache')); } catch { return null; } },
+  save() { if (state.data) store.set('cache', JSON.stringify(state.data)); },
+  clear() { store.set('cache', ''); },
+};
+let edits = 0; // tăng mỗi khi gửi dữ liệu lên, để bản tải về trước đó không ghi đè
+
+function showData(data) {
+  state.data = data;
+  $('#loading').hidden = true;
   $('#error').hidden = true;
+  Object.keys(views).forEach(tab => dirty.add(tab));
+  renderTrip();
+  dirty.delete('trip');
+  renderRegisterState();
+  showTab(state.tab, true);
+}
+const syncing = on => { $('#tripSync').textContent = on ? 'ĐANG CẬP NHẬT…' : 'CHUYẾN ĐI CỦA NHÓM'; };
+
+function load() {
+  $('#error').hidden = true;
+  if (!state.data) {
+    const saved = cache.read();
+    try { if (saved) showData(saved); }
+    catch { state.data = null; cache.clear(); } // bản lưu từ phiên bản cũ
+  }
+  $('#loading').hidden = !!state.data;
+  syncing(!!state.data);
+  const started = edits;
   call('getData')
     .then(d => {
-      state.data = d;
-      $('#loading').hidden = true;
-      renderTrip();
-      renderMembers();
-      renderComments();
-      renderRegisterState();
-      showTab(state.tab, true);
+      syncing(false);
+      if (started !== edits) return load();
+      if (JSON.stringify(d) === JSON.stringify(state.data)) return;
+      showData(d);
+      cache.save();
     })
     .catch(err => {
+      syncing(false);
       $('#loading').hidden = true;
+      if (state.data && err.status !== 404) { toast('Đang xem dữ liệu đã lưu. ' + err.message); return; }
+      cache.clear();
+      state.data = null;
+      showTab(state.tab, true);
+      $('#tripContext').hidden = true;
       $('#error').hidden = false;
       $('#errorMsg').textContent = 'Không tải được dữ liệu: ' + err.message;
     });
+}
+
+// Chỉ vẽ tab đang xem; tab khác được đánh dấu và vẽ khi mở ra.
+const dirty = new Set();
+const views = {
+  trip: () => renderTrip(), list: () => renderMembers(), pay: () => renderPayment(),
+  spend: () => renderExpenses(), comments: () => renderComments(),
+};
+function paint() { if (state.data && dirty.delete(state.tab)) views[state.tab](); }
+function update(...tabs) { tabs.forEach(tab => dirty.add(tab)); paint(); }
+function membersChanged() {
+  renderCrowd();
+  renderEstimateSoon();
+  update('list', 'pay', 'spend', 'comments');
 }
 
 function refresh(kind, btn) {
@@ -72,7 +130,8 @@ function refresh(kind, btn) {
       // Không vẽ lại nếu không có gì mới (tránh giật khi tự tải tin mỗi 15 giây)
       if (JSON.stringify(v) === JSON.stringify(state.data[kind])) return;
       state.data[kind] = v;
-      ({ members: renderMembers, comments: renderComments, expenses: renderExpenses })[kind]();
+      cache.save();
+      ({ members: membersChanged, comments: () => update('comments'), expenses: () => update('spend') })[kind]();
     })
     .catch(err => btn && toast(err.message))
     .finally(() => btn && btn.classList.remove('spinning'));
@@ -95,9 +154,10 @@ function showTab(tab, skipRefresh) {
   clearInterval(chat.timer);
   if (ready && tab === 'comments') {
     chat.stick = true;
-    renderComments();
+    dirty.add('comments');
     chat.timer = setInterval(() => { if (!document.hidden) refresh('comments'); }, 8000);
   }
+  paint();
 }
 
 // Quay lại trang (mở lại app, chuyển tab trình duyệt) thì tải tin mới ngay
@@ -126,7 +186,7 @@ function cards(items, emojis, colorOffset) {
       : '';
     return `<article class="guide" style="--c:${COLORS[(i + colorOffset) % COLORS.length]}">
       ${g.image
-        ? `<img src="${esc(g.image)}" alt="${esc(g.title)}" loading="lazy" referrerpolicy="no-referrer" data-zoom="${esc(g.image)}">`
+        ? `<img src="${esc(thumb(g.image, 480))}" alt="${esc(g.title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-zoom="${esc(g.image)}">`
         : `<div class="guide-ph">${emojis[i % emojis.length]}</div>`}
       <div class="guide-body">
         <h3>${esc(g.title)}</h3>
@@ -154,7 +214,7 @@ function renderTrip() {
   hero.classList.toggle('has-img', !!info.anh_bia);
   hero.innerHTML =
     (info.anh_bia
-      ? `<img src="${esc(info.anh_bia)}" alt="" referrerpolicy="no-referrer">`
+      ? `<img src="${esc(thumb(info.anh_bia, 1200))}" alt="" decoding="async" fetchpriority="high" referrerpolicy="no-referrer">`
       : '<div class="sun"></div>') +
     `<div class="hero-body">
        <h1>${esc(title)}</h1>
@@ -184,7 +244,7 @@ function renderTrip() {
   // Lưới ảnh nhỏ: tải bản thu nhỏ 400px, bấm vào mới mở ảnh lớn
   $('#gallery').innerHTML = gallery.map(g =>
     `<button type="button" data-zoom="${esc(g.url)}" aria-label="Xem ảnh ${esc(g.name)}">
-       <img src="${esc(g.url.replace(/sz=w\d+/, 'sz=w400'))}" alt="${esc(g.name)}" loading="lazy" referrerpolicy="no-referrer">
+       <img src="${esc(thumb(g.url, 480))}" alt="${esc(g.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">
      </button>`).join('');
 
   $('#guideList').innerHTML = cards(guide, PLACE_EMOJI, 0);
@@ -194,41 +254,42 @@ function renderTrip() {
   $('#hotelList').innerHTML = cards(hotel, HOTEL_EMOJI, 4);
   $('#sec-hotel').hidden = !hotel.length;
 
-  const days = [];
+  // Gom theo ngày, kể cả mục được thêm sau cùng trong trang quản trị
+  const days = new Map();
   schedule.forEach(s => {
-    let d = days[days.length - 1];
-    if (!d || d.day !== s.day) days.push(d = { day: s.day, items: [] });
-    d.items.push(s);
+    if (!days.has(s.day)) days.set(s.day, []);
+    days.get(s.day).push(s);
   });
-  $('#scheduleList').innerHTML = days.length
-    ? days.map((d, i) => {
-        // "Ngày 1 (17/10)" -> tiêu đề "Ngày 1" + nhãn ngày "17/10"
-        const m = String(d.day || '').match(/^(.*?)\s*\((.+)\)\s*$/);
-        const title = m ? m[1] : d.day || 'Ngày ' + (i + 1);
-        const date = m ? m[2] : '';
-        return `<article class="day" style="--c:${COLORS[i % COLORS.length]}">
-          <header class="day-head">
-            <h3>${esc(title)}</h3>
-            ${date ? `<span class="day-date">${esc(date)}</span>` : ''}
-            <span class="day-count">${d.items.length} hoạt động</span>
-          </header>
-          <ol class="timeline">
-            ${d.items.map(s => `<li>
-              ${s.time ? `<time>${esc(s.time)}</time>` : ''}
-              <b>${esc(s.activity || s.place)}</b>
-              ${(s.activity && s.place) || s.note ? `<div class="tl-meta">
-                ${s.activity && s.place ? `<span>📍 ${esc(s.place)}</span>` : ''}
-                ${s.note ? `<span>💡 ${esc(s.note)}</span>` : ''}
-              </div>` : ''}
-              ${s.image ? `<img src="${esc(s.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" data-zoom="${esc(s.image)}">` : ''}
-            </li>`).join('')}
-          </ol>
-        </article>`;
-      }).join('')
-    : '';
-  $('#sec-schedule').hidden = !days.length;
+  $('#scheduleList').innerHTML = [...days].map(([day, list], i) => {
+    // "Ngày 1 (17/10)" -> tiêu đề "Ngày 1" + nhãn "17/10"; chỉ ghi "17/10" thì tự đánh số ngày
+    const m = String(day || '').match(/^(.*?)\s*\((.+)\)\s*$/);
+    const onlyDate = /^\d{1,2}\/\d{1,2}(\/\d{2,4})?$/.test(String(day).trim());
+    const title = m ? m[1] : onlyDate || !day ? 'Ngày ' + (i + 1) : day;
+    const date = m ? m[2] : onlyDate ? day : '';
+    return `<article class="day" style="--c:${COLORS[i % COLORS.length]}">
+      <header class="day-head">
+        <h3>${esc(title)}</h3>
+        ${date ? `<span class="day-date">${esc(date)}</span>` : ''}
+        <span class="day-count">${list.length} hoạt động</span>
+      </header>
+      <ol class="timeline">
+        ${list.map(s => `<li>
+          <time>${esc(s.time)}</time>
+          <div class="tl-body">
+            <b>${esc(s.activity || s.place)}</b>
+            ${s.activity && s.place ? `<span>📍 ${esc(s.place)}</span>` : ''}
+            ${s.note ? `<span>💡 ${esc(s.note)}</span>` : ''}
+          </div>
+          ${s.image ? `<button type="button" class="tl-photo" data-zoom="${esc(s.image)}" aria-label="Xem ảnh ${esc(s.activity || s.place)}"><img src="${esc(thumb(s.image, 240))}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></button>` : ''}
+        </li>`).join('')}
+      </ol>
+    </article>`;
+  }).join('');
+  $('#sec-schedule').hidden = !days.size;
 
   renderBudget();
+  $('#sec-estimate').hidden = !(state.data.estimates || []).length;
+  renderEstimateSoon();
   renderCrowd();
   renderSubtabs();
 }
@@ -237,6 +298,7 @@ function renderTrip() {
 const SUBTABS = [
   ['overview', 'Tổng quan'],
   ['schedule', 'Lịch trình'],
+  ['estimate', 'Dự trù chi phí'],
   ['budget', 'Khái toán'],
 ];
 
@@ -247,8 +309,13 @@ function renderSubtabs() {
   if (!available.some(([id]) => id === state.subtab)) state.subtab = available.length ? available[0][0] : '';
 
   $('#subtabs').hidden = available.length < 2;
-  $('#subtabs').innerHTML = available.map(([id, label]) =>
-    `<button type="button" role="tab" data-subtab="${id}" aria-selected="${id === state.subtab}">${label}</button>`).join('');
+  const ids = available.map(([id]) => id).join();
+  if ($('#subtabs').dataset.ids !== ids) {
+    $('#subtabs').dataset.ids = ids;
+    $('#subtabs').innerHTML = available.map(([id, label]) => `<button type="button" role="tab" data-subtab="${id}">${label}</button>`).join('');
+  }
+  $$('#subtabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.subtab === state.subtab));
+  if (state.subtab === 'estimate' && estimateDirty) renderEstimate();
   sections.forEach(s => s.classList.toggle('off', s.dataset.panel !== state.subtab));
   $('#tripEmpty').hidden = available.length > 0;
 }
@@ -300,8 +367,86 @@ function renderBudget() {
   }
   $('#budgetBox').innerHTML = html;
   $('#sec-budget').hidden = !html;
-  renderPayment();
-  renderExpenses();
+}
+
+/* ---------- Dự trù chi phí (công thức ở estimate.js) ---------- */
+// Trình bày giống sheet "Dự trù chi phí": số người, bảng khoản chi theo mục A, B…, rồi tổng hợp theo nhóm.
+let estimateDirty = true;
+function renderEstimateSoon() { estimateDirty = true; if (state.subtab === 'estimate') renderEstimate(); }
+function renderEstimate() {
+  estimateDirty = false;
+  const items = state.data.estimates || []; // backend cũ chưa có
+  $('#sec-estimate').hidden = !items.length;
+  if (!items.length) { $('#estimateBox').innerHTML = ''; return; }
+  const { rows, plans, totals, unassigned, people, sum } = estimatePlan(items, state.data.estimateGroups || [], state.data.members);
+  const num = n => Math.round(n) ? vnd.format(Math.round(n)) : '-';
+  const groups = plans.filter(p => p.key);
+  const children = plans.reduce((s, p) => s + p.children, 0);
+  const reduction = plans.reduce((s, p) => s + p.children * (p.discount || 0), 0);
+  const scroll = table => `<div class="xl-scroll">${table}</div>`;
+
+  const counts = people ? scroll(`<table class="xl xl-counts">
+    <thead><tr><th></th><th>Số người</th><th>Trẻ em</th></tr></thead>
+    <tbody>
+      <tr><th>Tổng số người</th><td class="n">${people}</td><td class="n">${children}</td></tr>
+      ${groups.map(p => `<tr><th>Nhóm ${esc(p.name)}${p.members.length ? `<small>${p.members.map(esc).join(', ')}</small>` : ''}</th><td class="n">${p.people}</td><td class="n">${p.children}</td></tr>`).join('')}
+    </tbody>
+  </table>`) : '';
+
+  let index = 0;
+  const line = x => `<tr>
+    <td class="c idx">${++index}</td>
+    <th class="item">${x.option ? esc(x.option) + ' – ' : ''}${esc(x.item)}
+      <small class="narrow">${num(x.price)} × ${x.qty.toLocaleString('vi-VN')}${x.unit ? ' ' + esc(x.unit) : ''}${x.divide > 1 ? ` ÷ ${x.divide} người` : ''}</small>
+      ${x.note ? `<small class="narrow">${esc(x.note)}</small>` : ''}</th>
+    <td class="wide">${esc(x.unit)}</td>
+    <td class="n in wide">${num(x.price)}</td>
+    <td class="c in wide">${x.qty.toLocaleString('vi-VN')}</td>
+    <td class="c wide">${x.divide}</td>
+    <td class="n">${num(x.per)}</td>
+    <td class="note wide">${esc(x.note)}</td>
+  </tr>`;
+  const sections = [{ key: '', title: 'Chi phí chung (cả đoàn)', total: 'chi phí chung' },
+    ...groups.map(p => ({ key: p.key, title: 'Phát sinh riêng nhóm ' + p.name, total: 'riêng nhóm ' + p.name }))]
+    .map(s => ({ ...s, list: rows.filter(x => x.groupKey === s.key) })).filter(s => s.list.length);
+  const body = sections.map((s, i) => {
+    const letter = String.fromCharCode(65 + i);
+    const fixed = s.list.filter(x => !x.option);
+    return `<tbody>
+      <tr class="sec"><th colspan="8"><span>${letter}. ${esc(s.title)}</span></th></tr>
+      ${fixed.map(line).join('')}
+      ${fixed.length ? `<tr class="sub"><td class="idx"></td><th class="item">Cộng ${letter} – ${esc(s.total)} / người</th><td class="wide"></td><td class="wide"></td><td class="wide"></td><td class="wide"></td><td class="n sum">${num(sum(fixed))}</td><td class="wide"></td></tr>` : ''}
+      ${s.list.filter(x => x.option).map(line).join('')}
+    </tbody>`;
+  }).join('');
+  const detail = scroll(`<table class="xl xl-detail">
+    <thead><tr><th class="idx">STT</th><th class="item">Hạng mục</th><th class="wide">Đơn vị</th><th class="wide">Đơn giá</th><th class="wide">SL</th><th class="wide">Chia cho (người)</th><th>Thành tiền (/người)</th><th class="wide">Ghi chú</th></tr></thead>
+    ${body}
+  </table>`);
+
+  const summary = scroll(`<table class="xl xl-summary">
+    <thead><tr><th class="item">Tổng hợp theo nhóm</th><th class="wide">Số người</th><th>Chi phí / người lớn</th><th class="wide">Trẻ em</th><th class="wide">Giảm cho trẻ em</th><th>Tổng nhóm (VNĐ)</th></tr></thead>
+    <tbody>
+      ${plans.map(p => p.choices.map(c => `<tr>
+        <th class="item">${p.name ? 'Nhóm ' + esc(p.name) : 'Cả đoàn'}${c.name ? ' – ' + esc(c.name) : ''}
+          ${p.people ? `<small class="narrow">${p.people} người${p.children ? ` · ${p.children} trẻ em` : ''}${p.children && p.discount ? ` (giảm ${num(p.children * p.discount)})` : ''}</small>` : ''}</th>
+        <td class="n wide">${p.people || '-'}</td><td class="n sum">${num(c.per)}</td><td class="n wide">${p.children || '-'}</td>
+        <td class="n wide">${num(-p.children * (p.discount || 0))}</td><td class="n sum">${num(c.total)}</td>
+      </tr>`).join('')).join('')}
+      ${people ? totals.map(t => `<tr class="grand">
+        <th class="item">TỔNG ĐOÀN${t.name ? ' – ' + esc(t.name) : ''}
+          <small class="narrow">${people} người${children ? ` · ${children} trẻ em` : ''}</small></th>
+        <td class="n wide">${people}</td><td></td><td class="n wide">${children || '-'}</td><td class="n wide">${num(-reduction)}</td><td class="n sum">${num(t.total)}</td>
+      </tr>`).join('') : ''}
+    </tbody>
+  </table>`);
+
+  $('#estimateBox').innerHTML = `<div class="xl-page">
+    <h3>DỰ TRÙ CHI PHÍ CHUYẾN ĐI ${esc(String(state.data.info.ten_chuyen_di || '').toLocaleUpperCase('vi'))}</h3>
+    <p><i>Đơn vị: VNĐ. Số liệu là ước tính; chi phí thực tế xem ở mục Chi tiêu.</i></p>
+    ${counts}${detail}${summary}
+    ${unassigned.length ? `<p><i>Chưa xếp nhóm (chưa tính vào tổng nhóm): ${unassigned.map(esc).join(', ')}</i></p>` : ''}
+  </div>`;
 }
 
 /* ---------- Nộp tiền: chỉ tính người lớn (người đăng ký + người lớn đi cùng) ---------- */
@@ -463,8 +608,10 @@ function markPaid(box) {
   box.disabled = true;
   call('markPaid', { name, paid })
     .then(members => {
+      edits++;
       state.data.members = members;
-      renderMembers();
+      cache.save();
+      membersChanged();
       toast(paid ? '☑️ Đã báo nộp, chờ người tổ chức kiểm tra' : 'Đã bỏ đánh dấu');
     })
     .catch(err => {
@@ -526,7 +673,7 @@ function renderExpenses() {
   </div>`;
 
   if (!list.length) {
-    box.innerHTML = fund + '<div class="card empty">🧾 Chưa có khoản chi nào.<br>Người tổ chức ghi vào trang "Chi tiêu" trong Sheet.</div>';
+    box.innerHTML = fund + '<div class="card empty">🧾 Chưa có khoản chi nào.<br>Người tổ chức sẽ cập nhật tại đây.</div>';
     return;
   }
 
@@ -617,11 +764,13 @@ $('#regForm').addEventListener('submit', e => {
   btn.textContent = 'Đang gửi…';
   call('register', data)
     .then(members => {
+      edits++;
       state.data.members = members;
+      cache.save();
       store.set('travel_name', data.name);
       form.reset();
       $('#familyFields').hidden = true;
-      renderMembers();
+      membersChanged();
       renderRegisterState();
       showTab('list', true);
       confetti();
@@ -673,16 +822,23 @@ function renderMembers() {
   const rooms = [...groups.keys()].sort((a, b) =>
     !a ? 1 : !b ? -1 : a.localeCompare(b, 'vi', { numeric: true }));
 
+  // Người ghép cùng phòng (tính trên cả danh sách, không phụ thuộc ô tìm kiếm)
+  const mates = new Map();
+  list.forEach(m => { const key = m.room.trim(); if (key) mates.set(key, [...(mates.get(key) || []), m]); });
+
   const row = ({ m, i }) => {
+    const others = (mates.get(m.room.trim()) || []).filter(x => x !== m);
+    const details = (others.length ? `<span class="m-mate">🤝 Ghép với <b>${others.map(x => esc(x.name)).join(', ')}</b></span>` : '')
+      + (m.note ? `<span>📝 ${esc(m.note)}</span>` : '');
     const isMe = me && norm(m.name) === me;
     return `<li class="m-row ${isMe ? 'me' : ''}">
       <span class="m-idx">${i + 1}</span>
       <span class="m-who">${avatar(m.name, 'sm')}<b>${esc(m.name)}</b>${isMe ? '<span class="tag" style="--c:var(--coral)">Bạn</span>' : ''}</span>
       <span class="m-det">
         <span class="m-adults" title="Người lớn (tính cả người đăng ký)">${1 + m.adults}</span>
-        <span class="m-kids" title="Trẻ em">${m.children}</span>
+        <span class="m-kids ${m.children ? '' : 'zero'}" title="Trẻ em">${m.children}</span>
       </span>
-      <span class="m-note">${esc(m.note)}</span>
+      <span class="m-note">${details}</span>
     </li>`;
   };
 
@@ -691,23 +847,21 @@ function renderMembers() {
     ? `<li class="m-row m-head" aria-hidden="true">
          <span class="m-idx">#</span><span class="m-who">Thành viên</span>
          <span class="m-det"><span class="m-adults">Người lớn</span><span class="m-kids">Trẻ em</span></span>
-         <span class="m-note">Ghi chú</span>
+         <span class="m-note">Ghép phòng / Ghi chú</span>
        </li>` +
       rooms.map((room, gi) => {
         const items = groups.get(room);
+        const full = mates.get(room) || items;
         const people = memberStats(items.map(r => r.m)).people;
-        const label = !room ? 'Chưa xếp phòng' : /^\d+$/.test(room) ? 'Phòng ' + room : room;
+        const label = !room ? 'Chưa ghép phòng' : /^\d+$/.test(room) ? 'Phòng ' + room : room;
         return `<li class="room-group ${room ? '' : 'unassigned'}" style="--c:${room ? COLORS[gi % COLORS.length] : 'var(--muted)'}">
           <div class="room-head">${room ? '🛏️' : '⏳'} <b>${esc(label)}</b>
-            <span>· ${items.length} thành viên${people !== items.length ? ` · ${people} người` : ''}</span></div>
+            <span>· ${items.length} thành viên${people !== items.length ? ` · ${people} người` : ''}</span>
+            ${room && full.length === 1 && !items[0].m.adults ? '<em class="room-need">Cần ghép thêm</em>' : ''}</div>
           <ul>${items.map(row).join('')}</ul>
         </li>`;
       }).join('')
     : `<li class="empty">${q ? '🔍 Không tìm thấy ai' : '🙋 Chưa có ai đăng ký, hãy là người đầu tiên!'}</li>`;
-
-  renderBudget();
-  renderCrowd();
-  renderSubtabs();
 }
 
 $('#memberSearch').addEventListener('input', renderMembers);
@@ -717,7 +871,12 @@ const chat = { pending: [], timer: null, stick: false };
 
 // "27/09/2026 10:12:33" -> { day: '27/09/2026', time: '10:12' }
 function splitTime(s) {
-  const str = String(s || '');
+  let str = String(s || '');
+  if (/^\d{4}-\d\d-\d\dT.*Z$/.test(str)) { // giờ máy chủ là UTC, đổi sang giờ trên máy người xem
+    const d = new Date(str);
+    const pad = n => String(n).padStart(2, '0');
+    str = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
   const t = str.match(/(\d{1,2}):(\d{2})/);
   return { day: str.split(/[ ,T]+/)[0] || '', time: t ? t[1].padStart(2, '0') + ':' + t[2] : '' };
 }
@@ -824,7 +983,7 @@ $('#commentForm').addEventListener('submit', e => {
   renderComments();
 
   call('addComment', data)
-    .then(comments => { state.data.comments = comments; })
+    .then(comments => { edits++; state.data.comments = comments; cache.save(); })
     .catch(err => {
       errBox.textContent = 'Gửi không được: ' + err.message;
       errBox.hidden = false;
@@ -867,7 +1026,7 @@ function confetti() {
 function openLightbox(src) {
   const box = document.createElement('div');
   box.className = 'lightbox';
-  box.innerHTML = `<img src="${esc(src.replace(/sz=w\d+/, 'sz=w2000'))}" alt="" referrerpolicy="no-referrer">`;
+  box.innerHTML = `<img decoding="async" src="${esc(src.replace(/sz=w\d+/, 'sz=w2000'))}" alt="" referrerpolicy="no-referrer">`;
   box.addEventListener('click', () => box.remove());
   document.body.appendChild(box);
 }
