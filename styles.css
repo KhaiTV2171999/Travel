@@ -644,3 +644,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .collect-table td.note { white-space: normal; min-width: 120px; color: var(--muted); }
 .collect-table tr.me th { color: var(--coral); }
 .collect-table tfoot th, .collect-table tfoot td { border-top: 2px solid var(--line); font-weight: 700; }
+
+.paid-items { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.paid-chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, #22c55e 14%, transparent); color: #15803d; font-weight: 700; }
+.paid-chip i { font-style: normal; font-weight: 600; color: var(--muted); }
