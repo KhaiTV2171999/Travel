@@ -30,13 +30,14 @@ export const collections = {
   members: { label: 'Thành viên', fields: {
     name: text('Tên', true, 100), family: { label: 'Có người nhà', type: 'checkbox', hidden: true },
     adults: number('Người lớn đi cùng', 20), children: number('Trẻ em đi cùng', 20),
-    note: text('Ghi chú'), room: text('Xếp phòng'), team: { ...text('Nhóm dự trù', false, 100), short: 'Nhóm', suggest: 'estimateGroups' }, paid: cash('Đã nhận (đ)'),
+    note: text('Ghi chú'), payNote: { ...text('Ghi chú thu tiền'), hidden: true }, room: text('Xếp phòng'), team: { ...text('Nhóm dự trù', false, 100), short: 'Nhóm', suggest: 'estimateGroups' }, paid: cash('Đã nhận (đ)'),
     claimed: cash('Thành viên tự báo nộp (đ)'), time: { ...text('Thời gian đăng ký'), hidden: true },
   } },
-  // Mỗi khoản thu gắn với một thành viên (theo tên, duy nhất trong chuyến); đổi tên/xóa thành viên thì server tự đồng bộ.
-  receipts: { label: 'Phần thu', optional: true, fields: {
-    member: { ...text('Thành viên', true, 100), suggest: 'members' }, date: date('Ngày thu'),
-    amount: cash('Số tiền (đ)'), note: text('Ghi chú'),
+  // Bảng thu: hàng là thành viên, mỗi mục thu (collects) là một cột; mỗi ô là một khoản thu (receipts).
+  // Khoản thu gắn với thành viên và mục thu theo tên; đổi tên/xóa thì server tự đồng bộ.
+  collects: { label: 'Mục thu', optional: true, fields: { name: text('Tên mục thu', true, 100) } },
+  receipts: { label: 'Khoản thu', optional: true, fields: {
+    member: text('Thành viên', true, 100), item: text('Mục thu', true, 100), amount: cash('Số tiền (đ)'),
   } },
   schedule: { label: 'Lịch trình', fields: {
     day: text('Ngày (VD: Ngày 1 (16/10))', true), time: text('Giờ'),

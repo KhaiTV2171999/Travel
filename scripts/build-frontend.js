@@ -7,7 +7,7 @@ export const frontendFiles = {
   'join.html': 'index.html', 'index.html': 'trip.html',
   'app.js': 'app.js', 'styles.css': 'styles.css', 'join.js': 'join.js', 'estimate.js': 'estimate.js',
   'admin/index.html': 'admin/index.html', 'admin/admin.js': 'admin/admin.js',
-  'admin/admin.css': 'admin/admin.css', 'admin/schema.js': 'admin/schema.js', 'admin/sheet.js': 'admin/sheet.js',
+  'admin/admin.css': 'admin/admin.css', 'admin/schema.js': 'admin/schema.js', 'admin/sheet.js': 'admin/sheet.js', 'admin/collect.js': 'admin/collect.js',
 };
 
 export async function buildFrontend(outputDirectory = join(root, 'dist')) {

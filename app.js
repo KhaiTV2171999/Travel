@@ -38,7 +38,7 @@ const store = {
 /* ---------- Gọi backend ---------- */
 function call(fn, arg) {
   if (!API_URL) return Promise.reject(new Error('Chưa cấu hình API_URL trong app.js'));
-  const gets = { getData: 'data', getMembers: 'members', getComments: 'comments', getExpenses: 'expenses', getReceipts: 'receipts' };
+  const gets = { getData: 'data', getMembers: 'members', getComments: 'comments', getExpenses: 'expenses', getCollect: 'collect' };
   const posts = { register: 'register', addComment: 'comment', markPaid: 'markPaid' };
   const req = gets[fn]
     ? fetch(API_URL + '?action=' + gets[fn])
@@ -123,15 +123,16 @@ function membersChanged() {
 
 function refresh(kind, btn) {
   if (!state.data) return;
-  const fn = { members: 'getMembers', comments: 'getComments', expenses: 'getExpenses', receipts: 'getReceipts' }[kind];
+  const fn = { members: 'getMembers', comments: 'getComments', expenses: 'getExpenses', collect: 'getCollect' }[kind];
   if (btn) btn.classList.add('spinning');
   call(fn)
     .then(v => {
       // Không vẽ lại nếu không có gì mới (tránh giật khi tự tải tin mỗi 15 giây)
-      if (JSON.stringify(v) === JSON.stringify(state.data[kind])) return;
-      state.data[kind] = v;
+      const current = kind === 'collect' ? { collects: state.data.collects, receipts: state.data.receipts } : state.data[kind];
+      if (JSON.stringify(v) === JSON.stringify(current)) return;
+      if (kind === 'collect') Object.assign(state.data, v); else state.data[kind] = v;
       cache.save();
-      ({ members: membersChanged, comments: () => update('comments'), expenses: () => update('spend'), receipts: () => update('pay') })[kind]();
+      ({ members: membersChanged, comments: () => update('comments'), expenses: () => update('spend'), collect: () => update('pay') })[kind]();
     })
     .catch(err => btn && toast(err.message))
     .finally(() => btn && btn.classList.remove('spinning'));
@@ -147,7 +148,7 @@ function showTab(tab, skipRefresh) {
   if (panel) panel.scrollTop = 0;
   if (ready && !skipRefresh) {
     if (tab === 'list' || tab === 'pay' || tab === 'spend') refresh('members');
-    if (tab === 'pay') refresh('receipts');
+    if (tab === 'pay') refresh('collect');
     if (tab === 'spend') refresh('expenses');
     if (tab === 'comments') refresh('comments');
   }
@@ -529,10 +530,6 @@ function renderPayment() {
   const acc = String(info.so_tai_khoan || '').replace(/\s/g, '');
   const bank = String(info.ngan_hang || '').trim();
   const holder = info.chu_tai_khoan || '';
-  const history = sel ? (state.data.receipts || []).filter(x => norm(x.member) === norm(sel.m.name)) : [];
-  const receipts = sel ? `<div class="receipts"><h4>Các khoản đã thu của ${esc(sel.m.name)}</h4>${history.length
-    ? `<ul>${history.map(x => `<li><span>${esc(x.date.split('-').reverse().join('/'))}</span><b>${money(x.amount)}</b>${x.note ? `<small>${esc(x.note)}</small>` : ''}</li>`).join('')}</ul>`
-    : '<p class="muted small">Chưa có khoản thu nào được ghi nhận.</p>'}</div>` : '';
   const content = sel ? `${ascii(sel.m.name)} ${settled ? 'nop them' : 'nop tien'} du lich`.slice(0, 50) : '';
   let selInfo = '';
   if (sel) {
@@ -564,7 +561,6 @@ function renderPayment() {
       </select>
     </label>
     ${selInfo}
-    ${receipts}
     ${bank ? `<div class="bank-row"><span class="lbl">Ngân hàng</span><span class="v">${esc(bank)}</span></div>` : ''}
     ${acc ? `<div class="bank-row"><span class="lbl">Số tài khoản</span>
       <span class="v">${esc(acc)}<button type="button" class="copy" data-copy="${esc(acc)}">Sao chép</button></span></div>` : ''}
@@ -600,7 +596,16 @@ function renderPayment() {
     </ul>
   </div>`;
 
-  $('#payBox').innerHTML = `<div class="pay-col">${summary}${transfer}</div>${list}`;
+  // Khối 4: bảng thu theo từng mục (cột do người tổ chức tạo)
+  const cols = state.data.collects || [], cells = state.data.receipts || [];
+  const table = cols.length ? `<div class="card"><h3>📊 Bảng thu theo mục</h3>
+    <div class="collect-wrap"><table class="collect-table"><thead><tr><th>Tên</th>${cols.map(c => `<th>${esc(c.name)}</th>`).join('')}<th>Đã nộp</th><th>Ghi chú</th></tr></thead>
+    <tbody>${members.map(m => `<tr class="${me && norm(m.name) === me ? 'me' : ''}"><th>${esc(m.name)}</th>${cols.map(c => {
+      const cell = cells.find(x => norm(x.member) === norm(m.name) && x.item === c.name);
+      return `<td>${cell ? money(cell.amount) : '–'}</td>`;
+    }).join('')}<td><b>${money(m.paid || 0)}</b></td><td class="note">${esc(m.payNote || '')}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><th>Tổng</th>${cols.map(c => `<td>${money(cells.filter(x => x.item === c.name).reduce((t, x) => t + x.amount, 0))}</td>`).join('')}<td>${money(members.reduce((t, m) => t + (m.paid || 0), 0))}</td><td></td></tr></tfoot></table></div></div>` : '';
+  $('#payBox').innerHTML = `<div class="pay-col">${summary}${transfer}</div>${list}${table}`;
 }
 
 // Tích / bỏ tích "đã nộp"

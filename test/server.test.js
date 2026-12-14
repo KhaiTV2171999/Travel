@@ -61,29 +61,39 @@ test('API, admin, uploads, imports and persistence (PostgreSQL + R2)', async t =
       const pub = (await request('/api')).body.data;
       assert.equal(pub.info.ngay_di, '01/01/2027'); assert.equal(pub.members[0].room, '102'); assert.equal(pub.members[0].paid, 4000000);
     });
-    await t.test('receipts stay in sync with the member list', async () => {
+    await t.test('collection table: columns, cells and members stay in sync', async () => {
       const paidNow = async () => (await request('/api')).body.data.members.find(m => m.id === memberId).paid;
-      const base0 = await paidNow(); // 4.000.000 từ bước trước (số cũ được giữ nguyên)
-      const add = await request('/api/admin/records/receipts', { method: 'POST', body: JSON.stringify({ member: ' nguyễn văn an ', amount: 500000, note: 'Tiền mặt' }) }, true);
-      assert.equal(add.status, 201); assert.equal(add.body.data.member, 'Nguyễn Văn An'); assert.match(add.body.data.date, /^\d{4}-\d{2}-\d{2}$/);
+      const base0 = await paidNow(); // số nhập tay từ trước được giữ nguyên
+      const post = (path, body) => request('/api/admin/records/' + path, { method: 'POST', body: JSON.stringify(body) }, true);
+      const col = await post('collects', { name: 'Tiền cọc' });
+      assert.equal(col.status, 201);
+      assert.equal((await post('collects', { name: ' tien coc ' })).status, 409);
+      const cell = await post('receipts', { member: ' nguyễn văn an ', item: 'tien coc', amount: 500000 });
+      assert.equal(cell.status, 201); assert.equal(cell.body.data.member, 'Nguyễn Văn An'); assert.equal(cell.body.data.item, 'Tiền cọc');
       assert.equal(await paidNow(), base0 + 500000);
-      assert.equal((await request('/api/admin/records/receipts', { method: 'POST', body: JSON.stringify({ member: 'Người lạ', amount: 1 }) }, true)).status, 400);
-      assert.equal((await request('/api/admin/records/receipts', { method: 'POST', body: JSON.stringify({ member: 'Nguyễn Văn An', amount: 0 }) }, true)).status, 400);
-      assert.equal((await request('/api/admin/records/receipts', { method: 'POST', body: JSON.stringify({ member: 'Nguyễn Văn An', amount: 5 }) })).status, 401);
-      const edit = await request('/api/admin/records/receipts/' + add.body.data.id, { method: 'PUT', body: JSON.stringify({ ...add.body.data, amount: 300000 }) }, true);
+      assert.equal((await post('receipts', { member: 'Nguyễn Văn An', item: 'Tiền cọc', amount: 1 })).status, 409);
+      assert.equal((await post('receipts', { member: 'Người lạ', item: 'Tiền cọc', amount: 1 })).status, 400);
+      assert.equal((await post('receipts', { member: 'Nguyễn Văn An', item: 'Cột lạ', amount: 1 })).status, 400);
+      assert.equal((await post('receipts', { member: 'Nguyễn Văn An', item: 'Tiền cọc', amount: 0 })).status, 400);
+      assert.equal((await request('/api/admin/records/receipts', { method: 'POST', body: JSON.stringify({ member: 'Nguyễn Văn An', item: 'Tiền cọc', amount: 5 }) })).status, 401);
+      const edit = await request('/api/admin/records/receipts/' + cell.body.data.id, { method: 'PUT', body: JSON.stringify({ member: 'Nguyễn Văn An', item: 'Tiền cọc', amount: 300000 }) }, true);
       assert.equal(edit.status, 200); assert.equal(await paidNow(), base0 + 300000);
+      assert.equal((await request('/api/admin/records/collects/' + col.body.data.id, { method: 'PUT', body: JSON.stringify({ name: 'Cọc' }) }, true)).status, 200);
+      const pub = (await request('/api/trips/alpha?action=collect')).body.data;
+      assert.equal(pub.collects[0].name, 'Cọc'); assert.equal(pub.receipts[0].item, 'Cọc');
       const member = (await request('/api')).body.data.members.find(m => m.id === memberId);
-      assert.equal((await request('/api/admin/records/members/' + memberId, { method: 'PUT', body: JSON.stringify({ ...member, name: 'Nguyễn Văn Ân' }) }, true)).status, 200);
-      assert.equal((await request('/api/trips/alpha?action=receipts')).body.data[0].member, 'Nguyễn Văn Ân');
-      assert.equal((await request('/api/admin/records/receipts/' + add.body.data.id, { method: 'DELETE' }, true)).status, 200);
+      const rename = name => request('/api/admin/records/members/' + memberId, { method: 'PUT', body: JSON.stringify({ ...member, name }) }, true);
+      assert.equal((await rename('Nguyễn Văn Ân')).status, 200);
+      assert.equal((await request('/api/trips/alpha?action=collect')).body.data.receipts[0].member, 'Nguyễn Văn Ân');
+      assert.equal((await rename('Nguyễn Văn An')).status, 200);
+      assert.equal((await request('/api/admin/records/collects/' + col.body.data.id, { method: 'DELETE' }, true)).status, 200);
       assert.equal(await paidNow(), base0);
-      await request('/api/admin/records/receipts', { method: 'POST', body: JSON.stringify({ member: 'Nguyễn Văn Ân', amount: 100 }) }, true);
-      assert.equal((await request('/api/admin/records/members/' + memberId, { method: 'PUT', body: JSON.stringify({ ...member, name: 'Nguyễn Văn An' }) }, true)).status, 200);
-      const left = (await request('/api/trips/alpha?action=receipts')).body.data;
-      assert.equal(left.length, 1); assert.equal(left[0].member, 'Nguyễn Văn An');
+      assert.equal((await request('/api/trips/alpha?action=collect')).body.data.receipts.length, 0);
+      const again = await post('collects', { name: 'Đợt 1' }); await post('receipts', { member: 'Nguyễn Văn An', item: 'Đợt 1', amount: 100 });
       assert.equal((await request('/api/admin/records/members/' + memberId, { method: 'DELETE' }, true)).status, 200);
-      assert.equal((await request('/api/trips/alpha?action=receipts')).body.data.length, 0);
-      await request('/api/admin/records/members', { method: 'POST', body: JSON.stringify({ ...member, id: undefined, paid: base0 }) }, true);
+      assert.equal((await request('/api/trips/alpha?action=collect')).body.data.receipts.length, 0);
+      assert.equal((await request('/api/admin/records/collects/' + again.body.data.id, { method: 'DELETE' }, true)).status, 200);
+      await post('members', { ...member, id: undefined, paid: base0 });
     });
     await t.test('image validation, conversion, references and deletion', async () => {
       const invalid = await request('/api/admin/uploads', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: Buffer.from('<script>not an image</script>') }, true);

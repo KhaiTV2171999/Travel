@@ -67,7 +67,6 @@ export function validateRecord(kind, data) {
   }
   if (kind === 'receipts') {
     if (!record.amount) fail('Số tiền thu phải lớn hơn 0');
-    if (!record.date) record.date = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
   }
   if ((kind === 'members' || kind === 'comments') && !record.time) record.time = new Date().toISOString();
   return record;
