@@ -33,6 +33,11 @@ export const collections = {
     note: text('Ghi chú'), room: text('Xếp phòng'), team: { ...text('Nhóm dự trù', false, 100), short: 'Nhóm', suggest: 'estimateGroups' }, paid: cash('Đã nhận (đ)'),
     claimed: cash('Thành viên tự báo nộp (đ)'), time: { ...text('Thời gian đăng ký'), hidden: true },
   } },
+  // Mỗi khoản thu gắn với một thành viên (theo tên, duy nhất trong chuyến); đổi tên/xóa thành viên thì server tự đồng bộ.
+  receipts: { label: 'Phần thu', optional: true, fields: {
+    member: { ...text('Thành viên', true, 100), suggest: 'members' }, date: date('Ngày thu'),
+    amount: cash('Số tiền (đ)'), note: text('Ghi chú'),
+  } },
   schedule: { label: 'Lịch trình', fields: {
     day: text('Ngày (VD: Ngày 1 (16/10))', true), time: text('Giờ'),
     activity: text('Hoạt động', true), place: text('Địa điểm'), note: text('Ghi chú'), image: image('Ảnh'),

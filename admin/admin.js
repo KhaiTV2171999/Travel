@@ -12,7 +12,7 @@ const pages = { trips: 'Quản lý chuyến đi', overview: 'Tổng quan', info:
 // "Khái toán" đã được thay bằng Dự trù chi phí, chỉ hiện với chuyến cũ còn dữ liệu.
 const menu = () => [
   ['Tổng quan', ['overview']],
-  ['Thành viên', ['members', 'rooms', 'comments']],
+  ['Thành viên', ['members', 'receipts', 'rooms', 'comments']],
   ['Dự trù chi phí', ['estimates']],
   ['Chi tiêu', ['expenses', ...(state.data?.budget.length ? ['budget'] : [])]],
   ['Nội dung chuyến đi', ['info', 'schedule', 'guide', 'food', 'hotel', 'gallery']],
@@ -20,6 +20,7 @@ const menu = () => [
 ];
 const notes = {
   members: 'Chọn người ghép phòng, sửa nhóm, số tiền ngay trong bảng – tự lưu.',
+  receipts: 'Mỗi khoản thu gắn với một thành viên trong danh sách. Thêm hoặc xóa khoản thu thì "Đã nộp" của thành viên tự cập nhật.',
   rooms: 'Chọn người ở cùng nhau – tự lưu, phòng được tạo tự động.',
   estimates: 'Gõ thẳng vào ô vàng, tự lưu khi rời ô. Enter xuống dòng, Tab sang ô bên.',
   media: 'Chỉ xóa được ảnh chưa sử dụng.',
@@ -27,7 +28,7 @@ const notes = {
 const columns = {
   schedule: ['day', 'time', 'activity', 'place', 'image'], guide: ['title', 'content', 'image'],
   food: ['title', 'address', 'image'], hotel: ['title', 'address', 'phone', 'image'],
-  budget: ['item', 'amount', 'note'], expenses: ['date', 'item', 'group', 'amount', 'payer', 'image'], comments: ['name', 'content'],
+  receipts: ['member', 'date', 'amount', 'note'], budget: ['item', 'amount', 'note'], expenses: ['date', 'item', 'group', 'amount', 'payer', 'image'], comments: ['name', 'content'],
 };
 
 async function api(path, options = {}) {
@@ -185,12 +186,18 @@ function fieldsHtml(fields, row = {}) {
       if (field.type === 'textarea') return `<label class="field wide">${esc(field.label)}<textarea ${attrs}>${esc(value)}</textarea></label>`;
       if (field.type === 'image') return `<div class="field wide"><label>${esc(field.label)}<input type="text" ${attrs} value="${esc(value)}" placeholder="Chọn ảnh bên dưới hoặc dán link"></label>
       <div class="image-tools"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" data-image-field="${key}" aria-label="Tải ${esc(field.label)} lên"><img class="image-preview" data-preview="${key}" alt="Xem trước ${esc(field.label)}" ${value ? `src="${esc(value)}"` : 'hidden'}></div><small data-upload-status="${key}" role="status"></small></div>`;
+      if (field.suggest === 'members') return `<label class="field">${esc(field.label)}<select ${attrs}>${memberOptions(value)}</select></label>`;
       if (field.suggest) return `<label class="field">${esc(field.label)}<select ${attrs}>${groupOptions(value)}</select></label>`;
       if (field.money) return `<label class="field">${esc(field.label)}<input type="text" inputmode="numeric" data-money ${attrs} value="${value ? number(value) : ''}" placeholder="0" autocomplete="off"></label>`;
       return `<label class="field">${esc(field.label)}<input type="${['number', 'date'].includes(field.type) ? field.type : 'text'}" ${attrs} value="${esc(value)}" ${field.type === 'number' ? `min="0" max="${field.max}" step="1"` : ''}></label>`;
     };
     return heading + control();
   }).join('');
+}
+function memberOptions(value) {
+  const names = state.data.members.map(member => member.name);
+  if (value && !names.includes(value)) names.push(value);
+  return `<option value="">— Chọn thành viên —</option>${names.map(name => `<option ${name === value ? 'selected' : ''}>${esc(name)}</option>`).join('')}`;
 }
 function groupOptions(value) {
   const names = [...new Set([...state.data.estimateGroups.map(group => group.name), value].filter(Boolean))];
@@ -223,7 +230,7 @@ function renderRecords() {
   if (!rows.length) { $('#records').innerHTML = `<div class="empty">${state.query ? 'Không có kết quả phù hợp.' : key === 'comments' ? 'Chưa có bình luận.' : 'Chưa có dữ liệu.'}</div>`; return; }
   if (key === 'gallery') { $('#records').innerHTML = `<div class="media-grid">${rows.map(row => `<article class="media-card"><img src="${esc(small(row.url, 480))}" alt="${esc(row.name)}" loading="lazy"><div><p>${esc(row.name)}</p><button type="button" data-edit="${row.id}">Sửa</button></div></article>`).join('')}</div>`; return; }
   const { head, cells, span, between = () => '', total } = key === 'members' ? memberTable() : recordTable(key);
-  $('#records').innerHTML = `<div class="table-wrap"><table class="table-${key}"><thead><tr>${head.map(label => `<th>${esc(label)}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map((row, i) => `${between(row, rows[i - 1], span)}<tr data-record="${row.id}">${cells(row).map((cell, j) => `<td data-label="${esc(head[j])}"${cell === '—' ? ' class="none"' : ''}>${cell}</td>`).join('')}<td class="cell-actions">${key === 'comments' ? `<button type="button" class="danger" data-delete="${row.id}">Xóa</button>` : `<button type="button" data-edit="${row.id}">Sửa</button>`}</td></tr>`).join('')}</tbody></table></div>
+  $('#records').innerHTML = `<div class="table-wrap"><table class="table-${key}"><thead><tr>${head.map(label => `<th>${esc(label)}</th>`).join('')}<th></th></tr></thead><tbody>${rows.map((row, i) => `${between(row, rows[i - 1], span)}<tr data-record="${row.id}">${cells(row).map((cell, j) => `<td data-label="${esc(head[j])}"${cell === '—' ? ' class="none"' : ''}>${cell}</td>`).join('')}<td class="cell-actions">${key === 'comments' ? `<button type="button" class="danger" data-delete="${row.id}">Xóa</button>` : `<button type="button" data-edit="${row.id}">Sửa</button>${key === 'receipts' ? `<button type="button" class="danger" data-delete="${row.id}">Xóa</button>` : ''}`}</td></tr>`).join('')}</tbody></table></div>
     ${total ? `<p class="count">${total(rows)}</p>` : ''}`;
 }
 /* ---------- Ghép phòng ---------- */
@@ -298,14 +305,15 @@ function memberTable() {
   const teams = state.data.estimateGroups.length > 0;
   const inline = (row, key, html) => html.replace(/^<(\w+)/, `<$1 class="inline" data-inline="${key}" data-id="${row.id}"`);
   return {
-    head: ['Tên', 'Người đi', ...(teams ? ['Nhóm'] : []), 'Ghép với', 'Đã nộp (đ)'],
+    head: ['Tên', 'Người đi', ...(teams ? ['Nhóm'] : []), 'Ghép với', 'Đã nộp (đ)', 'Ghi chú'],
     cells: row => [
-      `${esc(row.name)}${row.note ? `<small>${esc(row.note)}</small>` : ''}`,
+      esc(row.name),
       `${1 + row.adults} NL${row.children ? ` + ${row.children} TE` : ''}`,
       ...(teams ? [inline(row, 'team', `<select aria-label="Nhóm của ${esc(row.name)}">${groupOptions(row.team)}</select>`)] : []),
       roommateSelect(row),
       inline(row, 'paid', `<input aria-label="Tiền đã nộp của ${esc(row.name)}" data-money inputmode="numeric" value="${row.paid ? number(row.paid) : ''}" placeholder="0" autocomplete="off">`)
         + (row.claimed > row.paid ? `<button type="button" class="claim" data-confirm-paid="${row.id}">Báo nộp ${number(row.claimed)} – Xác nhận</button>` : ''),
+      esc(row.note) || '—',
     ],
     total: rows => `${rows.length} đăng ký · ${rows.reduce((sum, row) => sum + 1 + row.adults + row.children, 0)} người · đã thu ${money(rows.reduce((sum, row) => sum + row.paid, 0))}`,
   };
@@ -487,7 +495,9 @@ document.addEventListener('click', async event => {
     if (target.dataset.roomOut) return moveToRoom(target.dataset.roomOut, '');
     if (target.dataset.confirmPaid) {
       const row = state.data.members.find(member => member.id === Number(target.dataset.confirmPaid));
-      row.paid = row.claimed; renderRecords(); return saveMember(row);
+      target.disabled = true; // ghi thành một khoản thu để lịch sử thu luôn khớp với số đã nộp
+      await api('/records/receipts', { method: 'POST', body: JSON.stringify({ member: row.name, amount: row.claimed - row.paid, note: 'Xác nhận thành viên tự báo nộp' }) });
+      await reload(); renderRecords(); return toast('Đã xác nhận và ghi vào Phần thu');
     }
     if (target.dataset.edit) return openEditor(target.dataset.edit);
     if (target.dataset.delete) {

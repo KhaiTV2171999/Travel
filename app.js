@@ -38,7 +38,7 @@ const store = {
 /* ---------- Gọi backend ---------- */
 function call(fn, arg) {
   if (!API_URL) return Promise.reject(new Error('Chưa cấu hình API_URL trong app.js'));
-  const gets = { getData: 'data', getMembers: 'members', getComments: 'comments', getExpenses: 'expenses' };
+  const gets = { getData: 'data', getMembers: 'members', getComments: 'comments', getExpenses: 'expenses', getReceipts: 'receipts' };
   const posts = { register: 'register', addComment: 'comment', markPaid: 'markPaid' };
   const req = gets[fn]
     ? fetch(API_URL + '?action=' + gets[fn])
@@ -123,7 +123,7 @@ function membersChanged() {
 
 function refresh(kind, btn) {
   if (!state.data) return;
-  const fn = { members: 'getMembers', comments: 'getComments', expenses: 'getExpenses' }[kind];
+  const fn = { members: 'getMembers', comments: 'getComments', expenses: 'getExpenses', receipts: 'getReceipts' }[kind];
   if (btn) btn.classList.add('spinning');
   call(fn)
     .then(v => {
@@ -131,7 +131,7 @@ function refresh(kind, btn) {
       if (JSON.stringify(v) === JSON.stringify(state.data[kind])) return;
       state.data[kind] = v;
       cache.save();
-      ({ members: membersChanged, comments: () => update('comments'), expenses: () => update('spend') })[kind]();
+      ({ members: membersChanged, comments: () => update('comments'), expenses: () => update('spend'), receipts: () => update('pay') })[kind]();
     })
     .catch(err => btn && toast(err.message))
     .finally(() => btn && btn.classList.remove('spinning'));
@@ -147,6 +147,7 @@ function showTab(tab, skipRefresh) {
   if (panel) panel.scrollTop = 0;
   if (ready && !skipRefresh) {
     if (tab === 'list' || tab === 'pay' || tab === 'spend') refresh('members');
+    if (tab === 'pay') refresh('receipts');
     if (tab === 'spend') refresh('expenses');
     if (tab === 'comments') refresh('comments');
   }
@@ -528,6 +529,10 @@ function renderPayment() {
   const acc = String(info.so_tai_khoan || '').replace(/\s/g, '');
   const bank = String(info.ngan_hang || '').trim();
   const holder = info.chu_tai_khoan || '';
+  const history = sel ? (state.data.receipts || []).filter(x => norm(x.member) === norm(sel.m.name)) : [];
+  const receipts = sel ? `<div class="receipts"><h4>Các khoản đã thu của ${esc(sel.m.name)}</h4>${history.length
+    ? `<ul>${history.map(x => `<li><span>${esc(x.date.split('-').reverse().join('/'))}</span><b>${money(x.amount)}</b>${x.note ? `<small>${esc(x.note)}</small>` : ''}</li>`).join('')}</ul>`
+    : '<p class="muted small">Chưa có khoản thu nào được ghi nhận.</p>'}</div>` : '';
   const content = sel ? `${ascii(sel.m.name)} ${settled ? 'nop them' : 'nop tien'} du lich`.slice(0, 50) : '';
   let selInfo = '';
   if (sel) {
@@ -559,6 +564,7 @@ function renderPayment() {
       </select>
     </label>
     ${selInfo}
+    ${receipts}
     ${bank ? `<div class="bank-row"><span class="lbl">Ngân hàng</span><span class="v">${esc(bank)}</span></div>` : ''}
     ${acc ? `<div class="bank-row"><span class="lbl">Số tài khoản</span>
       <span class="v">${esc(acc)}<button type="button" class="copy" data-copy="${esc(acc)}">Sao chép</button></span></div>` : ''}

@@ -63,7 +63,7 @@ export async function createApp(options = {}) {
   app.get(publicBase, async (req, res) => {
     const action = req.query.action || 'data';
     if (action === 'data') return ok(res, await req.tripStore.publicData());
-    if (['members', 'comments', 'expenses'].includes(action)) {
+    if (['members', 'comments', 'expenses', 'receipts'].includes(action)) {
       if (action === 'expenses') return ok(res, (await req.tripStore.publicData()).expenses);
       const rows = await req.tripStore.list(action);
       return ok(res, action === 'comments' ? rows.slice(0, 200) : rows);
