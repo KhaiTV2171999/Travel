@@ -12,6 +12,11 @@ const applyViewport = () => {
   if (height === viewportHeight) return;
   viewportHeight = height;
   document.documentElement.style.setProperty('--app-height', height + 'px');
+  document.documentElement.classList.toggle('compact', height < 510);
+  const active = document.activeElement;
+  if (active?.matches('.tab input, .tab textarea, .tab select')) {
+    active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 };
 const fitViewport = () => { viewportFrame ||= requestAnimationFrame(applyViewport); };
 applyViewport();
@@ -20,7 +25,7 @@ window.visualViewport?.addEventListener('resize', fitViewport, { passive: true }
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
-const state = { data: null, tab: 'trip', subtab: 'overview' };
+const state = { data: null, tab: 'trip', finance: 'spend', registrationFrom: 'trip' };
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -74,7 +79,10 @@ function showData(data) {
   renderRegisterState();
   showTab(state.tab, true);
 }
-const syncing = on => { $('#tripSync').textContent = on ? 'ĐANG CẬP NHẬT…' : 'CHUYẾN ĐI CỦA NHÓM'; };
+const syncing = on => {
+  $('#tripSync').textContent = on ? 'Đang cập nhật…' : state.data?.info.ten_chuyen_di || '';
+  $('#tripSync').hidden = !on && state.tab === 'trip';
+};
 
 function load() {
   $('#error').hidden = true;
@@ -131,33 +139,67 @@ function refresh(kind, btn) {
       if (JSON.stringify(v) === JSON.stringify(state.data[kind])) return;
       state.data[kind] = v;
       cache.save();
-      ({ members: membersChanged, comments: () => update('comments'), expenses: () => update('spend') })[kind]();
+      if (kind === 'members') membersChanged();
+      if (kind === 'comments') update('comments');
+      if (kind === 'expenses') update('spend');
     })
     .catch(err => btn && toast(err.message))
     .finally(() => btn && btn.classList.remove('spinning'));
 }
 
 /* ---------- Điều hướng ---------- */
+const financeTabs = $$('#subtabs button');
+const activeGroup = tab => financeTabs.some(button => button.dataset.tab === tab) ? 'finance' : tab;
+const backTop = $('#backTop');
+
+function updateBackTop() {
+  const panel = $('#tab-' + state.tab);
+  backTop.hidden = state.tab === 'comments' || panel.scrollTop < Math.max(220, panel.clientHeight * .7);
+}
+
+$$('.tab').forEach(panel => {
+  panel.tabIndex = -1;
+  panel.addEventListener('scroll', updateBackTop, { passive: true });
+});
+backTop.addEventListener('click', () => {
+  const panel = $('#tab-' + state.tab);
+  panel.scrollTop = 0;
+  panel.focus({ preventScroll: true });
+});
+
 function showTab(tab, skipRefresh) {
+  if (tab === 'finance') tab = state.finance;
+  if (tab === 'register' && state.tab !== 'register') state.registrationFrom = state.tab;
+  const group = activeGroup(tab);
+  if (tab !== state.tab) $('#toast').classList.remove('show');
+  if (group === 'finance') state.finance = tab;
+  const reselected = state.tab === tab && !skipRefresh;
   state.tab = tab;
+  syncing(false);
   const ready = !!state.data;
   $$('.tab').forEach(s => { s.hidden = !ready || s.id !== 'tab-' + tab; });
-  $$('.bottom-nav button:not(.nav-brand)').forEach(b => b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false'));
+  $('#subtabs').hidden = !ready || group !== 'finance';
+  financeTabs.forEach(button => button.setAttribute('aria-current', button.dataset.tab === tab ? 'page' : 'false'));
+  const section = tab === 'register' ? 'list' : group;
+  $$('.bottom-nav button:not(.nav-brand)').forEach(b => b.setAttribute('aria-current', b.dataset.tab === section ? 'page' : 'false'));
+  if (ready && tab === 'estimate' && estimateDirty) renderEstimate();
   const panel = $('#tab-' + tab);
-  if (panel) panel.scrollTop = 0;
+  // Mỗi mục giữ vị trí riêng. Chạm lần nữa để về đầu mục.
+  if (reselected) panel.scrollTop = 0;
   if (ready && !skipRefresh) {
-    if (tab === 'list' || tab === 'pay' || tab === 'spend') refresh('members');
+    if (tab === 'list' || group === 'finance') refresh('members');
     if (tab === 'spend') refresh('expenses');
     if (tab === 'comments') refresh('comments');
   }
   // Tab trò chuyện: cuộn xuống tin mới nhất và tự tải tin mới mỗi 8 giây
   clearInterval(chat.timer);
   if (ready && tab === 'comments') {
-    chat.stick = true;
+    if (reselected || !$('#commentList').children.length) chat.stick = true;
     dirty.add('comments');
     chat.timer = setInterval(() => { if (!document.hidden) refresh('comments'); }, 8000);
   }
   paint();
+  updateBackTop();
 }
 
 // Quay lại trang (mở lại app, chuyển tab trình duyệt) thì tải tin mới ngay
@@ -166,33 +208,34 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* ---------- 1. Giới thiệu chuyến đi ---------- */
-const COLORS = ['#ff6b4a', '#14b8a6', '#a855f7', '#ffb020', '#3b82f6', '#ec4899'];
-const PLACE_EMOJI = ['🏞️', '🌊', '⛰️', '🏖️', '🌸', '🏯', '🌅'];
-const FOOD_EMOJI = ['🍜', '🍲', '🥖', '🍢', '🦐', '🍚', '☕', '🍧'];
-const HOTEL_EMOJI = ['🏨', '🏡', '🛏️', '🏩'];
-const WAVES = `<svg class="waves" viewBox="0 0 1440 100" preserveAspectRatio="none" aria-hidden="true">
-  <path class="back" fill="currentColor" d="M0,40 C200,90 440,10 720,50 C1000,90 1240,20 1440,45 L1440,100 L0,100 Z"/>
-  <path fill="currentColor" d="M0,60 C240,100 480,20 720,55 C960,90 1200,35 1440,62 L1440,100 L0,100 Z"/></svg>`;
+const COLORS = ['#a35233', '#37755e', '#785b8e', '#896524', '#3c6886', '#965777'];
+const iconPaths = {
+  place: 'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  date: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4m10-4v4M3 10h18',
+  food: 'M4 3v6q0 3 3 3t3-3V3M7 3v18m12 0V3q-5 3-5 11h5',
+  hotel: 'M3 4v16m18 0v-7a4 4 0 0 0-4-4h-5v7M3 16h18M9 10a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
+  people: 'M12 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM2 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 5 5',
+};
+const icon = name => `<svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${iconPaths[name]}"/></svg>`;
 
-// Thẻ dùng chung cho Điểm đến, Ăn uống, Khách sạn: ảnh (hoặc emoji) bên trái, chữ bên phải
-function cards(items, emojis, colorOffset) {
-  return items.map((g, i) => {
+function cards(items, kind) {
+  return items.map(g => {
     const long = g.content.length > 110;
     const maps = g.address
-      ? `<a class="addr" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(g.address)}" target="_blank" rel="noopener">📍 ${esc(g.address)}</a>`
+      ? `<a class="addr" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(g.address)}" target="_blank" rel="noopener">${esc(g.address)} ↗</a>`
       : '';
     const tel = g.phone
       ? `<a class="addr" href="tel:${esc(g.phone.replace(/[^\d+]/g, ''))}">📞 ${esc(g.phone)}</a>`
       : '';
-    return `<article class="guide" style="--c:${COLORS[(i + colorOffset) % COLORS.length]}">
+    return `<article class="guide">
       ${g.image
-        ? `<img src="${esc(thumb(g.image, 480))}" alt="${esc(g.title)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-zoom="${esc(g.image)}">`
-        : `<div class="guide-ph">${emojis[i % emojis.length]}</div>`}
+        ? `<button type="button" class="guide-photo" data-zoom="${esc(g.image)}" aria-label="Xem ảnh ${esc(g.title)}"><img src="${esc(thumb(g.image, 480))}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></button>`
+        : `<div class="guide-ph">${icon(kind)}</div>`}
       <div class="guide-body">
         <h3>${esc(g.title)}</h3>
         ${maps}${tel}
         <p class="${long ? 'clamp' : ''}">${esc(g.content)}</p>
-        ${long ? '<button type="button" class="link-btn" data-more>Xem thêm</button>' : ''}
+        ${long ? '<button type="button" class="link-btn" data-more aria-expanded="false">Xem thêm</button>' : ''}
       </div>
     </article>`;
   }).join('');
@@ -207,7 +250,6 @@ function renderTrip() {
   const hotel = state.data.hotel || [];
   const title = info.ten_chuyen_di || 'Chuyến du lịch';
   document.title = title;
-  $('#navBrand').textContent = '✈️ ' + title;
 
   const dates = [info.ngay_di, info.ngay_ve].filter(Boolean).join(' → ');
   const hero = $('#hero');
@@ -215,29 +257,29 @@ function renderTrip() {
   hero.innerHTML =
     (info.anh_bia
       ? `<img src="${esc(thumb(info.anh_bia, 1200))}" alt="" decoding="async" fetchpriority="high" referrerpolicy="no-referrer">`
-      : '<div class="sun"></div>') +
+      : '') +
     `<div class="hero-body">
        <h1>${esc(title)}</h1>
        <div class="hero-meta">
-         ${info.dia_diem ? `<span class="pill">📍 ${esc(info.dia_diem)}</span>` : ''}
-         ${dates ? `<span class="pill">📅 ${esc(dates)}</span>` : ''}
+         ${info.dia_diem ? `<span class="pill">${icon('place')}${esc(info.dia_diem)}</span>` : ''}
+         ${dates ? `<span class="pill">${icon('date')}${esc(dates)}</span>` : ''}
        </div>
-     </div>` + WAVES;
+     </div>`;
 
   const phone = (info.lien_he || '').match(/(\+?\d[\d .]{7,}\d)/);
   const contact = phone
     ? esc(info.lien_he).replace(esc(phone[1]), `<a href="tel:${esc(phone[1].replace(/[ .]/g, ''))}">${esc(phone[1])}</a>`)
     : esc(info.lien_he);
   const rows = [
-    ['📞', 'Liên hệ', contact],
-  ].filter(r => r[2]);
+    ['Liên hệ', contact],
+  ].filter(r => r[1]);
 
   $('#sec-info').hidden = !rows.length && !info.gioi_thieu;
-  $('#sec-info').innerHTML =
+  $('#sec-info').innerHTML = '<h2 class="section-title">Thông tin chuyến đi</h2>' +
     (info.gioi_thieu ? `<p class="intro">${esc(info.gioi_thieu)}</p>` : '') +
     (rows.length
       ? `<ul class="info-rows">${rows.map(r =>
-          `<li><span class="ico">${r[0]}</span><span class="lbl">${r[1]}</span><span class="val">${r[2]}</span></li>`).join('')}</ul>`
+          `<li><span class="lbl">${r[0]}</span><span class="val">${r[1]}</span></li>`).join('')}</ul>`
       : '');
 
   $('#sec-gallery').hidden = !gallery.length;
@@ -247,11 +289,11 @@ function renderTrip() {
        <img src="${esc(thumb(g.url, 480))}" alt="${esc(g.name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer">
      </button>`).join('');
 
-  $('#guideList').innerHTML = cards(guide, PLACE_EMOJI, 0);
+  $('#guideList').innerHTML = cards(guide, 'place');
   $('#sec-guide').hidden = !guide.length;
-  $('#foodList').innerHTML = cards(food, FOOD_EMOJI, 3);
+  $('#foodList').innerHTML = cards(food, 'food');
   $('#sec-food').hidden = !food.length;
-  $('#hotelList').innerHTML = cards(hotel, HOTEL_EMOJI, 4);
+  $('#hotelList').innerHTML = cards(hotel, 'hotel');
   $('#sec-hotel').hidden = !hotel.length;
 
   // Gom theo ngày, kể cả mục được thêm sau cùng trong trang quản trị
@@ -266,7 +308,7 @@ function renderTrip() {
     const onlyDate = /^\d{1,2}\/\d{1,2}(\/\d{2,4})?$/.test(String(day).trim());
     const title = m ? m[1] : onlyDate || !day ? 'Ngày ' + (i + 1) : day;
     const date = m ? m[2] : onlyDate ? day : '';
-    return `<article class="day" style="--c:${COLORS[i % COLORS.length]}">
+    return `<article class="day">
       <header class="day-head">
         <h3>${esc(title)}</h3>
         ${date ? `<span class="day-date">${esc(date)}</span>` : ''}
@@ -277,68 +319,69 @@ function renderTrip() {
           <time>${esc(s.time)}</time>
           <div class="tl-body">
             <b>${esc(s.activity || s.place)}</b>
-            ${s.activity && s.place ? `<span>📍 ${esc(s.place)}</span>` : ''}
-            ${s.note ? `<span>💡 ${esc(s.note)}</span>` : ''}
+            ${s.activity && s.place ? `<span>${esc(s.place)}</span>` : ''}
+            ${s.note ? `<span class="${s.note.length > 130 ? 'clamp' : ''}">${esc(s.note)}</span>` : ''}
+            ${s.note?.length > 130 ? '<button type="button" class="link-btn" data-more aria-expanded="false">Xem thêm</button>' : ''}
           </div>
           ${s.image ? `<button type="button" class="tl-photo" data-zoom="${esc(s.image)}" aria-label="Xem ảnh ${esc(s.activity || s.place)}"><img src="${esc(thumb(s.image, 240))}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"></button>` : ''}
         </li>`).join('')}
       </ol>
     </article>`;
   }).join('');
-  $('#sec-schedule').hidden = !days.size;
-
+  $('.bottom-nav [data-tab="schedule"]').hidden = !days.size;
+  if (!days.size && state.tab === 'schedule') state.tab = 'trip';
+  const picker = $('#daySelect');
+  const selectedDay = picker.selectedOptions[0]?.text;
+  $('.day-picker').hidden = days.size < 2;
+  picker.replaceChildren(new Option('Tất cả các ngày', ''));
+  [...days.keys()].forEach((day, i) => picker.add(new Option(day || 'Ngày ' + (i + 1), String(i))));
+  const match = [...picker.options].find(option => option.text === selectedDay);
+  if (match && days.size > 1) picker.value = match.value;
+  filterSchedule();
   renderBudget();
-  $('#sec-estimate').hidden = !(state.data.estimates || []).length;
+  $('#subtabs [data-tab="estimate"]').hidden = !state.data.estimates?.length;
+  const previous = financeTabs.find(button => button.dataset.tab === state.finance);
+  if (previous.hidden) {
+    if (state.tab === state.finance) state.tab = 'spend';
+    state.finance = 'spend';
+  }
   renderEstimateSoon();
   renderCrowd();
-  renderSubtabs();
 }
 
-/* Tab con trong "Chuyến đi": mỗi lần chỉ hiện 1 mục để khỏi cuộn dài */
-const SUBTABS = [
-  ['overview', 'Tổng quan'],
-  ['schedule', 'Lịch trình'],
-  ['estimate', 'Dự trù chi phí'],
-  ['budget', 'Khái toán'],
-];
-
-function renderSubtabs() {
-  const sections = $$('#tab-trip [data-panel]');
-  // Tab chỉ hiện khi có ít nhất 1 mục có dữ liệu (mục trống đã được đặt hidden)
-  const available = SUBTABS.filter(([id]) => sections.some(s => s.dataset.panel === id && !s.hidden));
-  if (!available.some(([id]) => id === state.subtab)) state.subtab = available.length ? available[0][0] : '';
-
-  $('#subtabs').hidden = available.length < 2;
-  const ids = available.map(([id]) => id).join();
-  if ($('#subtabs').dataset.ids !== ids) {
-    $('#subtabs').dataset.ids = ids;
-    $('#subtabs').innerHTML = available.map(([id, label]) => `<button type="button" role="tab" data-subtab="${id}">${label}</button>`).join('');
-  }
-  $$('#subtabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.subtab === state.subtab));
-  if (state.subtab === 'estimate' && estimateDirty) renderEstimate();
-  sections.forEach(s => s.classList.toggle('off', s.dataset.panel !== state.subtab));
-  $('#tripEmpty').hidden = available.length > 0;
+function filterSchedule() {
+  const selected = $('#daySelect').value;
+  $$('#scheduleList .day').forEach((day, index) => {
+    day.hidden = selected !== '' && index !== Number(selected);
+  });
 }
 
-function showSubtab(id) {
-  state.subtab = id;
-  renderSubtabs();
-  // Nếu đang cuộn xuống dưới thì đưa về đầu nội dung tab
-  const bar = $('#subtabs');
-  const panel = $('#tab-trip');
-  const top = bar.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
-  if (panel.scrollTop > top) panel.scrollTo({ top, behavior: 'smooth' });
-}
+$('#daySelect').addEventListener('change', () => {
+  filterSchedule();
+  $('#tab-schedule').scrollTop = 0;
+});
 
-// Khung dưới ảnh bìa: avatar + số người đã đăng ký
+$('#cancelRegister').addEventListener('click', () => {
+  showTab(state.registrationFrom);
+  $('#tab-' + state.tab + ' [data-go="register"]')?.focus({ preventScroll: true });
+});
+
 function renderCrowd() {
-  const { members } = state.data;
+  const { members, closed } = state.data;
   const people = memberStats(members).people;
-  $('#crowd').hidden = !members.length;
-  $('#crowd').innerHTML = members.length
-    ? `<div class="faces">${members.slice(-5).map(m => avatar(m.name, 'sm')).join('')}</div>
-       <span><b>${people} người</b> đã sẵn sàng lên đường</span><span class="crowd-go" aria-hidden="true">›</span>`
-    : '';
+  $('#addMember').hidden = closed;
+  $('#crowd').innerHTML = `
+    <button class="crowd-summary" type="button" data-go="list">
+      ${members.length ? `<span class="faces" aria-hidden="true">${members.slice(-3).map(m => avatar(m.name, 'sm')).join('')}</span>` : icon('people')}
+      <span>${people ? people + ' người tham gia' : 'Thành viên'} <span aria-hidden="true">›</span></span>
+    </button>
+    ${closed ? '<span class="card-note">Đã hết hạn đăng ký</span>' : '<button class="btn primary sm" type="button" data-go="register">Đăng ký tham gia</button>'}`;
+}
+
+function fundTotals() {
+  const collected = state.data.members.reduce((sum, member) => sum + (member.paid || 0), 0);
+  const spent = (state.data.expenses || []).reduce((sum, expense) => sum + expense.amount, 0);
+  return { collected, spent, left: collected - spent };
 }
 
 function memberStats(list) {
@@ -366,17 +409,16 @@ function renderBudget() {
     html += `<div class="budget-total"><span>Tổng khái toán</span><span class="amt">${money(total)}</span></div>`;
   }
   $('#budgetBox').innerHTML = html;
-  $('#sec-budget').hidden = !html;
+  $('#subtabs [data-tab="budget"]').hidden = !html;
 }
 
 /* ---------- Dự trù chi phí (công thức ở estimate.js) ---------- */
 // Trình bày giống sheet "Dự trù chi phí": số người, bảng khoản chi theo mục A, B…, rồi tổng hợp theo nhóm.
 let estimateDirty = true;
-function renderEstimateSoon() { estimateDirty = true; if (state.subtab === 'estimate') renderEstimate(); }
+function renderEstimateSoon() { estimateDirty = true; if (state.tab === 'estimate') renderEstimate(); }
 function renderEstimate() {
   estimateDirty = false;
   const items = state.data.estimates || []; // backend cũ chưa có
-  $('#sec-estimate').hidden = !items.length;
   if (!items.length) { $('#estimateBox').innerHTML = ''; return; }
   const { rows, plans, totals, unassigned, people, sum } = estimatePlan(items, state.data.estimateGroups || [], state.data.members);
   const num = n => Math.round(n) ? vnd.format(Math.round(n)) : '-';
@@ -442,9 +484,11 @@ function renderEstimate() {
   </table>`);
 
   $('#estimateBox').innerHTML = `<div class="xl-page">
-    <h3>DỰ TRÙ CHI PHÍ CHUYẾN ĐI ${esc(String(state.data.info.ten_chuyen_di || '').toLocaleUpperCase('vi'))}</h3>
-    <p><i>Đơn vị: VNĐ. Số liệu là ước tính; chi phí thực tế xem ở mục Chi tiêu.</i></p>
-    ${counts}${detail}${summary}
+    <h3>Dự trù chi phí</h3>
+    <p>Đơn vị tính là VNĐ. Xem số tiền đã chi trong Quỹ chung.</p>
+    ${summary}
+    ${counts ? `<details><summary>Thành viên theo nhóm (${people} người)</summary>${counts}</details>` : ''}
+    ${detail}
     ${unassigned.length ? `<p><i>Chưa xếp nhóm (chưa tính vào tổng nhóm): ${unassigned.map(esc).join(', ')}</i></p>` : ''}
   </div>`;
 }
@@ -462,6 +506,13 @@ function infoMoney(info, key) {
   // Khớp cả "Tạm thu" lẫn "Tạm thu mỗi người lớn"
   const k = Object.keys(info).find(x => x === key || x.indexOf(key + '_') === 0);
   return k ? parseMoney(info[k]) : 0;
+}
+
+function financeHeader(title, kind) {
+  return `<div class="finance-head"><h3>${title}</h3>
+    <button class="icon-btn" type="button" data-refresh="${kind}" aria-label="Tải lại">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>
+    </button></div>`;
 }
 
 function renderPayment() {
@@ -488,7 +539,7 @@ function renderPayment() {
   });
   const pending = rows.filter(r => r.paid > r.verified).length; // tự báo, chưa kiểm tra
   const totalDue = rows.reduce((s, r) => s + r.due, 0);
-  const collected = rows.reduce((s, r) => s + r.paid, 0);
+  const reported = rows.reduce((s, r) => s + r.paid, 0);
   const owe = rows.reduce((s, r) => s + Math.max(0, r.diff), 0);
   const refund = rows.reduce((s, r) => s + Math.max(0, -r.diff), 0);
   const done = rows.filter(r => r.diff === 0 || (!settled && r.diff < 0)).length;
@@ -504,23 +555,21 @@ function renderPayment() {
   // Khối 1: tổng quan
   const summary = settled
     ? `<div class="card pay-sum">
-        <span class="phase done">🧾 Đã quyết toán</span>
+        <span class="phase done">Đã quyết toán</span>
         <div class="pay-fee"><span>Thực tế mỗi người lớn</span><b>${money(per)}</b></div>
         <p class="muted small">${adults} người lớn${fee ? ` · đã tạm thu ${money(fee)}/người` : ''}</p>
         ${pending ? `<p class="pending-note">☑️ ${pending} người tự báo đã nộp, chờ người tổ chức kiểm tra</p>` : ''}
         <div class="settle-grid">
-          <div><span>Đã thu</span><b>${money(collected)}</b></div>
+          <div><span>${pending ? 'Đã báo nộp và đã xác nhận' : 'Đã thu'}</span><b>${money(reported)}</b></div>
           <div class="owe"><span>Cần thu thêm</span><b>${money(owe)}</b></div>
           <div class="refund"><span>Cần trả lại</span><b>${money(refund)}</b></div>
         </div>
       </div>`
     : `<div class="card pay-sum">
-        <span class="phase">⏳ Đang tạm thu</span>
         <div class="pay-fee"><span>Tạm thu mỗi người lớn</span><b>${money(per)}</b></div>
-        <p class="muted small">Trẻ em không tính tiền · ${adults} người lớn · cần thu ${money(totalDue)}.
-          Sau chuyến đi sẽ quyết toán theo số thực tế (nộp thêm hoặc trả lại).</p>
-        <div class="progress" aria-label="Đã thu"><span style="width:${totalDue ? Math.min(100, collected / totalDue * 100) : 0}%"></span></div>
-        <div class="pay-nums"><span>Đã thu <b>${money(collected)}</b></span><span><b>${done}/${rows.length}</b> đã nộp đủ</span></div>
+        <p class="muted small">Cần thu ${money(totalDue)} cho ${adults} người lớn. Trẻ em được miễn phí.</p>
+        <div class="progress"><span style="width:${totalDue ? Math.min(100, reported / totalDue * 100) : 0}%"></span></div>
+        <div class="pay-nums"><span>${pending ? 'Gồm khoản chờ xác nhận' : 'Đã thu'} <b>${money(reported)}</b></span><span><b>${done}/${rows.length}</b> đã nộp đủ</span></div>
         ${pending ? `<p class="pending-note" style="margin:8px 0 0">☑️ ${pending} người tự báo đã nộp, chờ người tổ chức kiểm tra</p>` : ''}
       </div>`;
 
@@ -536,33 +585,38 @@ function renderPayment() {
     selInfo = `<div class="bank-row big"><span class="lbl">${label || 'Trạng thái'}</span>
         <span class="v ${sel.diff > 0 ? '' : sel.diff < 0 && settled ? 'refund' : 'ok'}">${sel.diff > 0
           ? `${money(sel.diff)}<button type="button" class="copy" data-copy="${sel.diff}">Sao chép</button>`
-          : sel.diff < 0 && settled ? money(-sel.diff) : '✅ Đã nộp đủ'}</span></div>
-      <div class="muted small">${sel.adults} người lớn × ${money(per)} = ${money(sel.due)}${sel.paid ? ` · đã nộp ${money(sel.paid)}` : ''}</div>
+          : sel.diff < 0 && settled ? money(-sel.diff) : sel.paid > sel.verified ? 'Chờ xác nhận' : 'Đã nộp đủ'}</span></div>
+      ${sel.adults > 1 || sel.paid ? `<div class="muted small">${sel.adults} người lớn × ${money(per)}${sel.paid ? ` · đã nộp ${money(sel.paid)}` : ''}</div>` : ''}
       ${sel.diff < 0 && settled ? '<div class="muted small">Người tổ chức sẽ chuyển trả lại cho bạn.</div>' : ''}
       ${sel.diff > 0 ? `<div class="bank-row"><span class="lbl">Nội dung</span>
         <span class="v">${esc(content)}<button type="button" class="copy" data-copy="${esc(content)}">Sao chép</button></span></div>` : ''}`;
   }
   const qrImage = esc(info.anh_qr || '');
   const transfer = `<div class="card bank">
-    <h3>🏦 Chuyển khoản</h3>
-    ${qrImage ? `<button type="button" class="qr" data-zoom="${qrImage}" aria-label="Phóng to mã QR">
-      <img src="${qrImage}" alt="Mã QR nhận tiền" loading="lazy">
-    </button>
-    <p class="muted small center">Quét mã QR bằng app ngân hàng, rồi nhập <b>số tiền</b> và <b>nội dung</b> bên dưới</p>`
-      : `<p class="muted small center">Chưa có mã QR chuyển khoản. ${bank && acc
-        ? 'Bạn có thể chuyển khoản bằng thông tin tài khoản bên dưới.'
-        : 'Vui lòng liên hệ người tổ chức để nhận thông tin thanh toán.'}</p>`}
-    <label class="field"><span>Bạn là ai?</span>
+    ${financeHeader('Chuyển khoản', 'members')}
+    <label class="field"><span>Người nộp tiền</span>
       <select id="payFor">
         <option value="">Chọn tên để xem số tiền của bạn</option>
         ${rows.map(r => `<option value="${esc(r.m.name)}" ${r.m.name === state.payFor ? 'selected' : ''}>${esc(r.m.name)}</option>`).join('')}
       </select>
     </label>
     ${selInfo}
+    ${qrImage ? `<button type="button" class="qr" data-zoom="${qrImage}" aria-label="Phóng to mã QR">
+      <img src="${qrImage}" alt="Mã QR nhận tiền" loading="lazy">
+    </button>
+    <p class="muted small center">Quét mã bằng ứng dụng ngân hàng và nhập số tiền cùng nội dung chuyển khoản.</p>`
+      : `<p class="muted small center">Chưa có mã QR chuyển khoản. ${bank && acc
+        ? 'Bạn có thể chuyển khoản bằng thông tin tài khoản bên dưới.'
+        : 'Vui lòng liên hệ người tổ chức để nhận thông tin thanh toán.'}</p>`}
+
     ${bank ? `<div class="bank-row"><span class="lbl">Ngân hàng</span><span class="v">${esc(bank)}</span></div>` : ''}
     ${acc ? `<div class="bank-row"><span class="lbl">Số tài khoản</span>
       <span class="v">${esc(acc)}<button type="button" class="copy" data-copy="${esc(acc)}">Sao chép</button></span></div>` : ''}
     ${holder ? `<div class="bank-row"><span class="lbl">Chủ tài khoản</span><span class="v">${esc(holder)}</span></div>` : ''}
+    ${sel && sel.verified < sel.due ? `<label class="tick">
+      <input type="checkbox" data-mark="${esc(sel.m.name)}" ${sel.diff <= 0 ? 'checked' : ''}>
+      <span>Báo đã chuyển khoản cho ${esc(sel.m.name)}</span>
+    </label>` : ''}
   </div>`;
 
   // Khối 3: tình hình từng người
@@ -576,25 +630,17 @@ function renderPayment() {
     return '<span class="st ok">✅ Đủ</span>';
   };
   const list = `<div class="card">
-    <h3>📋 ${settled ? 'Quyết toán từng người' : 'Tình hình nộp tiền'}</h3>
-    <p class="muted small">Chuyển khoản xong thì tích ô bên cạnh tên mình. Người tổ chức sẽ kiểm tra lại.</p>
+    <h3>${settled ? 'Quyết toán từng người' : 'Tình hình nộp tiền'}</h3>
     <ul class="pay-list">
-      ${rows.map(r => {
-        // Người tổ chức đã xác nhận đủ thì khoá ô tích
-        const locked = r.verified >= r.due;
-        return `<li class="pay-row ${me && norm(r.m.name) === me ? 'me' : ''}">
-          <label class="tick ${locked ? 'locked' : ''}" title="${locked ? 'Người tổ chức đã xác nhận' : 'Tích khi đã chuyển khoản'}">
-            <input type="checkbox" data-mark="${esc(r.m.name)}" ${r.diff <= 0 ? 'checked' : ''} ${locked ? 'disabled' : ''}>
-          </label>
+      ${rows.map(r => `<li class="pay-row ${me && norm(r.m.name) === me ? 'me' : ''}">
           <div class="pay-who"><b>${esc(r.m.name)}</b>
             <div class="muted small">${r.adults} người lớn · ${money(r.due)}${r.paid ? ` · đã nộp ${money(r.paid)}` : ''}</div></div>
           ${status(r)}
-        </li>`;
-      }).join('')}
+        </li>`).join('')}
     </ul>
   </div>`;
 
-  $('#payBox').innerHTML = `<div class="pay-col">${summary}${transfer}</div>${list}`;
+  $('#payBox').innerHTML = `<div class="pay-col">${transfer}${summary}</div>${list}`;
 }
 
 // Tích / bỏ tích "đã nộp"
@@ -626,6 +672,8 @@ document.addEventListener('change', e => {
   if (e.target.id === 'payFor') {
     state.payFor = e.target.value;
     renderPayment();
+    $('#payFor').focus({ preventScroll: true });
+    $('#payFor').scrollIntoView({ block: 'nearest' });
   }
 });
 
@@ -654,14 +702,13 @@ function renderExpenses() {
   if (!box) return;
   const list = state.data.expenses || []; // backend cũ chưa có
   const members = state.data.members;
-  const collected = members.reduce((s, m) => s + (m.paid || 0), 0); // chỉ tính tiền người tổ chức đã xác nhận
-  const spent = list.reduce((s, x) => s + x.amount, 0);
-  const left = collected - spent;
+  const { collected, spent, left } = fundTotals();
   const adults = members.reduce((s, m) => s + 1 + m.adults, 0);
   const avg = adults ? Math.round(spent / adults / 1000) * 1000 : 0;
 
   // Khối 1: quỹ
   const fund = `<div class="card fund">
+    ${financeHeader('Quỹ chuyến đi', 'expenses')}
     <div class="fund-grid">
       <div><span>Đã thu</span><b>${money(collected)}</b></div>
       <div><span>Đã chi</span><b class="spent">${money(spent)}</b></div>
@@ -669,7 +716,7 @@ function renderExpenses() {
     </div>
     ${collected ? `<div class="progress fund-bar ${left < 0 ? 'over' : ''}"><span style="width:${Math.min(100, spent / collected * 100)}%"></span></div>
       <p class="muted small">Đã chi ${Math.round(spent / collected * 100)}% quỹ</p>` : ''}
-    ${avg ? `<p class="fund-avg">🧮 Bình quân mỗi người lớn: <b>${money(avg)}</b> <span class="muted small">(${money(spent)} ÷ ${adults} người lớn)</span></p>` : ''}
+    ${avg && adults > 1 ? `<p class="fund-avg">Bình quân mỗi người lớn <b>${money(avg)}</b></p>` : ''}
   </div>`;
 
   if (!list.length) {
@@ -681,10 +728,10 @@ function renderExpenses() {
   const groups = new Map();
   list.forEach(x => groups.set(x.group, (groups.get(x.group) || 0) + x.amount));
   const sorted = [...groups.entries()].sort((a, b) => b[1] - a[1]);
-  const byGroup = `<div class="card">
-    <h3>📊 Chi theo nhóm</h3>
+  const byGroup = sorted.length < 2 ? '' : `<div class="card">
+    <h3>Chi theo nhóm</h3>
     <ul class="grp-list">${sorted.map(([g, amt], i) => `<li style="--c:${COLORS[i % COLORS.length]}">
-      <div class="grp-top"><span>${groupIcon(g)} ${esc(g)}</span><b>${money(amt)}</b></div>
+      <div class="grp-top"><span>${groupIcon(g)} ${esc(g || 'Chưa phân nhóm')}</span><b>${money(amt)}</b></div>
       <div class="grp-bar"><span style="width:${spent ? amt / spent * 100 : 0}%"></span></div>
     </li>`).join('')}</ul>
   </div>`;
@@ -697,9 +744,9 @@ function renderExpenses() {
     days.get(d).push(x);
   });
   const items = `<div class="card">
-    <h3>🧾 Các khoản chi <span class="muted small">(${list.length})</span></h3>
+    <h3>Các khoản chi <span class="muted small">(${list.length})</span></h3>
     ${[...days.entries()].reverse().map(([d, xs]) => `<div class="exp-day">
-      <div class="exp-day-head"><span>${esc(d)}</span><b>${money(xs.reduce((s, x) => s + x.amount, 0))}</b></div>
+      ${days.size > 1 || d !== 'Chưa ghi ngày' ? `<div class="exp-day-head"><span>${esc(d)}</span>${xs.length > 1 ? `<b>${money(xs.reduce((s, x) => s + x.amount, 0))}</b>` : ''}</div>` : ''}
       <ul class="exp-list">${xs.map(x => `<li>
         <span class="exp-ico">${groupIcon(x.group)}</span>
         <div class="exp-body"><b>${esc(x.item || x.group)}</b>
@@ -756,6 +803,10 @@ $('#regForm').addEventListener('submit', e => {
   if (error) {
     errBox.textContent = error;
     errBox.hidden = false;
+    const field = el(!data.name ? 'name' : 'adults');
+    field.closest('.field, .family-box').after(errBox);
+    field.focus();
+    errBox.scrollIntoView({ block: 'nearest' });
     return;
   }
   errBox.hidden = true;
@@ -768,21 +819,25 @@ $('#regForm').addEventListener('submit', e => {
       state.data.members = members;
       cache.save();
       store.set('travel_name', data.name);
+      state.payFor = data.name;
+      $('#memberSearch').value = '';
       form.reset();
       $('#familyFields').hidden = true;
       membersChanged();
       renderRegisterState();
       showTab('list', true);
+      $('#memberList .me')?.scrollIntoView({ block: 'nearest' });
       confetti();
-      toast('🎉 Đăng ký thành công! Hẹn gặp bạn trên xe nhé!');
+      toast('Đã đăng ký tham gia');
     })
     .catch(err => {
       errBox.textContent = err.message;
       errBox.hidden = false;
+      errBox.scrollIntoView({ block: 'nearest' });
     })
     .finally(() => {
       btn.disabled = false;
-      btn.textContent = '🎉 Đăng ký ngay';
+      btn.textContent = 'Gửi đăng ký';
     });
 });
 
@@ -791,20 +846,19 @@ function avatar(name, cls) {
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
   const letter = name.trim().split(/\s+/).pop().charAt(0).toUpperCase();
-  const bg = `linear-gradient(135deg, hsl(${h} 85% 62%), hsl(${(h + 45) % 360} 75% 50%))`;
-  return `<div class="avatar ${cls || ''}" style="background:${bg}">${esc(letter)}</div>`;
+  const bg = COLORS[h % COLORS.length];
+  return `<span class="avatar ${cls || ''}" style="background:${bg}">${esc(letter)}</span>`;
 }
 
 function renderMembers() {
   const list = state.data.members;
   const st = memberStats(list);
   $('#memberStats').innerHTML = [
-    [st.count, 'đăng ký', COLORS[0]],
-    [st.adults, 'người lớn', COLORS[2]],
-    [st.children, 'trẻ em', COLORS[4]],
-    [st.people, 'tổng', COLORS[1]],
-    [new Set(list.map(m => m.room.trim()).filter(Boolean)).size, 'phòng', COLORS[3]],
-  ].map(s => `<div class="stat" style="--c:${s[2]}"><b>${s[0]}</b><span>${s[1]}</span></div>`).join('');
+    [st.people, 'Tổng số'],
+    [st.adults, 'Người lớn'],
+    [st.children, 'Trẻ em'],
+    [new Set(list.map(m => m.room.trim()).filter(Boolean)).size, 'Phòng'],
+  ].map(([count, label]) => `<div class="stat"><b>${count}</b><span>${label}</span></div>`).join('');
 
   const q = norm($('#memberSearch').value);
   const me = norm(store.get('travel_name'));
@@ -855,7 +909,7 @@ function renderMembers() {
         const people = memberStats(items.map(r => r.m)).people;
         const label = !room ? 'Chưa ghép phòng' : /^\d+$/.test(room) ? 'Phòng ' + room : room;
         return `<li class="room-group ${room ? '' : 'unassigned'}" style="--c:${room ? COLORS[gi % COLORS.length] : 'var(--muted)'}">
-          <div class="room-head">${room ? '🛏️' : '⏳'} <b>${esc(label)}</b>
+          <div class="room-head">${icon('hotel')} <b>${esc(label)}</b>
             <span>· ${items.length} thành viên${people !== items.length ? ` · ${people} người` : ''}</span>
             ${room && full.length === 1 && !items[0].m.adults ? '<em class="room-need">Cần ghép thêm</em>' : ''}</div>
           <ul>${items.map(row).join('')}</ul>
@@ -864,10 +918,25 @@ function renderMembers() {
     : `<li class="empty">${q ? '🔍 Không tìm thấy ai' : '🙋 Chưa có ai đăng ký, hãy là người đầu tiên!'}</li>`;
 }
 
-$('#memberSearch').addEventListener('input', renderMembers);
+$('#memberSearch').addEventListener('input', () => {
+  renderMembers();
+  const panel = $('#tab-list');
+  const search = $('.search', panel);
+  const offset = $('#memberList').getBoundingClientRect().top - panel.getBoundingClientRect().top - search.offsetHeight;
+  if (offset < 0) panel.scrollTop += offset;
+});
 
 /* ---------- 4. Trò chuyện ---------- */
 const chat = { pending: [], timer: null, stick: false };
+const messages = $('#commentList');
+let followMessages = true;
+messages.addEventListener('scroll', () => {
+  if (messages.clientHeight) followMessages = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
+}, { passive: true });
+// Khi bàn phím hay ô soạn thay đổi chiều cao, chỉ bám đáy nếu đang đọc tin mới.
+new ResizeObserver(() => {
+  if (messages.clientHeight && followMessages) messages.scrollTop = messages.scrollHeight;
+}).observe(messages);
 
 // "27/09/2026 10:12:33" -> { day: '27/09/2026', time: '10:12' }
 function splitTime(s) {
@@ -926,7 +995,7 @@ function renderComments() {
       </div>
     </li>`;
   });
-  box.innerHTML = html || '<li class="chat-empty">🦗 Im ắng quá… mở hàng đi nè!</li>';
+  box.innerHTML = html || '<li class="chat-empty">Gửi tin nhắn đầu tiên cho nhóm.</li>';
   if (nearBottom || chat.stick) {
     box.scrollTop = box.scrollHeight;
     chat.stick = false;
@@ -1024,11 +1093,15 @@ function confetti() {
 }
 
 function openLightbox(src) {
-  const box = document.createElement('div');
+  const box = document.createElement('dialog');
   box.className = 'lightbox';
-  box.innerHTML = `<img decoding="async" src="${esc(src.replace(/sz=w\d+/, 'sz=w2000'))}" alt="" referrerpolicy="no-referrer">`;
-  box.addEventListener('click', () => box.remove());
+  box.setAttribute('aria-label', 'Xem ảnh');
+  box.innerHTML = `<button type="button" aria-label="Đóng ảnh">×</button>
+    <img decoding="async" src="${esc(src.replace(/sz=w\d+/, 'sz=w2000'))}" alt="" referrerpolicy="no-referrer">`;
+  box.addEventListener('click', () => box.close());
+  box.addEventListener('close', () => box.remove());
   document.body.appendChild(box);
+  box.showModal();
 }
 
 document.addEventListener('click', e => {
@@ -1036,9 +1109,12 @@ document.addEventListener('click', e => {
   const tab = t.closest('[data-tab]');
   if (tab) return showTab(tab.dataset.tab);
   const go = t.closest('[data-go]');
-  if (go) return showTab(go.dataset.go);
-  const sub = t.closest('[data-subtab]');
-  if (sub) return showSubtab(sub.dataset.subtab);
+  if (go) {
+    showTab(go.dataset.go);
+    $('#tab-' + go.dataset.go).scrollTop = 0;
+    $('#tab-' + go.dataset.go + ' h1')?.focus({ preventScroll: true });
+    return;
+  }
   const zoom = t.closest('[data-zoom]');
   if (zoom) return openLightbox(zoom.dataset.zoom);
   const more = t.closest('[data-more]');
@@ -1046,12 +1122,17 @@ document.addEventListener('click', e => {
     const p = more.previousElementSibling;
     const open = p.classList.toggle('clamp');
     more.textContent = open ? 'Xem thêm' : 'Thu gọn';
+    more.setAttribute('aria-expanded', String(!open));
+    if (open) more.closest('.guide, .tl-body').scrollIntoView({ block: 'nearest' });
     return;
   }
   const cp = t.closest('[data-copy]');
   if (cp) return copyText(cp.dataset.copy);
   const rf = t.closest('[data-refresh]');
-  if (rf) refresh(rf.dataset.refresh, rf);
+  if (rf) {
+    if (rf.dataset.refresh === 'expenses') refresh('members');
+    refresh(rf.dataset.refresh, rf);
+  }
 });
 
 $('#retryBtn').addEventListener('click', load);

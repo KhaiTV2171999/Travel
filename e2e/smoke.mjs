@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import { randomBytes } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
@@ -13,7 +13,7 @@ const screenshots = process.argv.includes('--screenshots');
 const capture = async (page, name) => {
   if (!screenshots) return;
   await mkdir(resolve('test-results'), { recursive: true });
-  await page.screenshot({ path: resolve('test-results', name), fullPage: true });
+  await page.screenshot({ path: resolve('test-results', name), fullPage: true, animations: 'disabled' });
 };
 let browser;
 try {
@@ -42,16 +42,19 @@ try {
   await page.locator('#workspace').waitFor({ state: 'visible' });
   await page.getByRole('button', { name: '+ Tạo chuyến đi', exact: true }).click();
   await page.getByLabel('Tên nhóm', { exact: true }).fill('Nhóm A');
-  await page.getByLabel('Tên chuyến đi', { exact: true }).fill('Du lịch Đà Lạt');
+  await page.getByLabel('Tên chuyến đi', { exact: true }).fill('Du lịch Ninh Bình');
   await page.getByLabel('Mã chuyến đi', { exact: false }).fill('alpha');
   await page.getByRole('button', { name: 'Lưu thay đổi', exact: true }).click();
   await page.locator('#pageTitle').getByText('Tổng quan', { exact: true }).waitFor();
   await go('info', 'Thông tin chuyến đi');
-  await page.getByLabel('Tên chuyến đi', { exact: true }).fill('Du lịch Đà Lạt — kiểm thử');
-  await page.getByLabel('Địa điểm', { exact: true }).fill('Đà Lạt, Lâm Đồng');
+  await page.getByLabel('Tên chuyến đi', { exact: true }).fill('Cuối tuần ở Ninh Bình');
+  await page.getByLabel('Địa điểm', { exact: true }).fill('Ninh Bình');
+  await page.getByLabel('Ngày đi', { exact: true }).fill('2027-10-17');
+  await page.getByLabel('Ngày về', { exact: true }).fill('2027-10-18');
   await page.getByLabel('Tạm thu / người lớn (đ)', { exact: true }).fill('2500000');
   const image = await sharp({ create: { width: 1000, height: 650, channels: 3, background: '#438475' } }).png().toBuffer();
-  await page.locator('[data-image-field="anh_bia"]').setInputFiles({ name: 'cover.png', mimeType: 'image/png', buffer: image });
+  const cover = await readFile(new URL('../assets/travel-landscape.webp', import.meta.url));
+  await page.locator('[data-image-field="anh_bia"]').setInputFiles({ name: 'cover.webp', mimeType: 'image/webp', buffer: cover });
   await page.getByText('Đã tải ảnh. Bấm lưu để sử dụng.', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Lưu thông tin chuyến đi' }).click();
   await page.getByText('Đã lưu thông tin chuyến đi', { exact: true }).waitFor();
@@ -127,6 +130,10 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await capture(page, 'admin-estimate-mobile.png');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'estimate sheet fits mobile width');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  assert.ok(await page.locator('#pageSelect').evaluate(el => el.getBoundingClientRect().top >= 0), 'mobile section switcher stays reachable');
+  await go('overview', 'Tổng quan');
+  assert.equal(await page.evaluate(() => window.scrollY), 0, 'a new admin section starts at the top');
   await page.setViewportSize({ width: 1440, height: 1000 });
   await go('overview', 'Tổng quan');
   await capture(page, 'admin-desktop.png');
@@ -139,6 +146,16 @@ try {
   const legacyQrRequests = [];
   visitor.on('request', request => { if (/\/qr(?:-card)?\.jpg(?:\?|$)/.test(request.url())) legacyQrRequests.push(request.url()); });
   await visitor.goto(origin);
+  assert.equal(await visitor.locator('.join-visual img').evaluate(async img => {
+    await img.decode();
+    return img.naturalWidth > 0;
+  }), true, 'landing artwork is served');
+  await capture(visitor, 'join-mobile.png');
+  if (screenshots) {
+    await visitor.setViewportSize({ width: 1440, height: 900 });
+    await capture(visitor, 'join-desktop.png');
+    await visitor.setViewportSize({ width: 390, height: 844 });
+  }
   await visitor.getByLabel('Mã chuyến đi', { exact: true }).fill('not-a-real-trip');
   await visitor.getByRole('button', { name: 'Vào chuyến đi →', exact: true }).click();
   await visitor.locator('#joinError').getByText('Không tìm thấy chuyến đi', { exact: false }).waitFor();
@@ -146,11 +163,25 @@ try {
   await visitor.getByRole('button', { name: 'Vào chuyến đi →', exact: true }).click();
   await visitor.waitForURL(origin + '/t/alpha');
   await visitor.locator('#hero h1').waitFor();
-  assert.match(await visitor.locator('#hero h1').textContent(), /Đà Lạt/);
+  assert.match(await visitor.locator('#hero h1').textContent(), /Ninh Bình/);
   assert.equal(await visitor.locator('#hero img').evaluate(async img => { await img.decode(); return img.naturalWidth > 0; }), true);
-  await visitor.locator('[data-subtab="estimate"]').click();
-  await visitor.locator('#estimateBox').getByText('DỰ TRÙ CHI PHÍ CHUYẾN ĐI', { exact: false }).waitFor();
+  assert.equal(await visitor.locator('[data-tab="schedule"]').isVisible(), false);
+  await visitor.locator('#crowd [data-go="register"]').click();
+  await visitor.locator('#regForm').waitFor({ state: 'visible' });
+  await visitor.locator('#familyToggle').check();
+  await capture(visitor, 'public-register.png');
+  await visitor.locator('#familyToggle').uncheck();
+  await visitor.locator('#cancelRegister').click();
+  await visitor.locator('#tab-trip').waitFor({ state: 'visible' });
+  await visitor.locator('.bottom-nav [data-tab="trip"]:not(.nav-brand)').click();
+  await visitor.locator('[data-tab="finance"]').click();
+  await visitor.locator('#spendBox').getByText('2.400.000 đ', { exact: true }).waitFor();
+  await capture(visitor, 'public-fund.png');
+  await visitor.locator('[data-tab="estimate"]').click();
+  await visitor.locator('#estimateBox').getByText('Dự trù chi phí', { exact: true }).waitFor();
+  await visitor.locator('#estimateBox summary').click();
   await visitor.locator('#estimateBox').getByText('Nguyễn Văn An', { exact: false }).waitFor();
+  await visitor.locator('#estimateBox summary').click();
   assert.equal(await visitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'estimate fits mobile width');
   await capture(visitor, 'public-estimate.png');
   await visitor.locator('[data-tab="pay"]').click();
@@ -173,15 +204,21 @@ try {
   await saveInfo();
   await visitor.reload();
   await visitor.locator('#hero h1').waitFor();
+  await visitor.locator('[data-tab="finance"]').click();
   await visitor.locator('[data-tab="pay"]').click();
   const qr = visitor.getByRole('img', { name: 'Mã QR nhận tiền', exact: true });
   await qr.waitFor();
   assert.match(await qr.getAttribute('src'), /^\/uploads\/.+\.webp$/);
   await qr.evaluate(image => image.decode());
+  await qr.click();
+  await visitor.getByRole('dialog', { name: 'Xem ảnh' }).waitFor();
+  await visitor.keyboard.press('Escape');
+  await visitor.locator('.lightbox').waitFor({ state: 'detached' });
   await page.getByLabel('Ảnh QR chuyển khoản', { exact: true }).fill('');
   await saveInfo();
   await visitor.reload();
   await visitor.locator('#hero h1').waitFor();
+  await visitor.locator('[data-tab="finance"]').click();
   await visitor.locator('[data-tab="pay"]').click();
   assert.equal(await visitor.locator('#payBox .qr').count(), 0, 'removed QR does not fall back to old image');
   await visitor.getByText('Bạn có thể chuyển khoản bằng thông tin tài khoản bên dưới.', { exact: false }).waitFor();
@@ -189,11 +226,29 @@ try {
   await visitor.locator('[data-tab="list"]').click();
   await visitor.locator('#tab-list').getByText('Nguyễn Văn An', { exact: true }).waitFor();
   await capture(visitor, 'public-mobile.png');
-  await visitor.locator('[data-tab="register"]').click();
+  await visitor.locator('[data-go="register"]:visible').click();
   await visitor.locator('#regForm input[name="name"]').fill('Trần Bình');
   await visitor.locator('#regForm button[type="submit"]').click();
   await visitor.locator('#tab-list').getByText('Trần Bình', { exact: true }).waitFor();
   assert.equal(await visitor.evaluate(() => localStorage.getItem('alpha:travel_name')), 'Trần Bình');
+  await visitor.locator('[data-tab="finance"]').click();
+  await visitor.locator('#payFor').waitFor();
+  assert.equal(await visitor.locator('#payFor').inputValue(), 'Trần Bình');
+  await capture(visitor, 'public-payment.png');
+  const payment = visitor.locator('#payBox [data-mark="Trần Bình"]');
+  for (const paid of [true, false]) {
+    visitor.once('dialog', dialog => dialog.accept());
+    const savedPayment = visitor.waitForResponse(response =>
+      response.url().endsWith('/api/trips/alpha') && response.request().method() === 'POST');
+    await payment.click();
+    assert.equal((await savedPayment).status(), 200);
+    await visitor.waitForFunction(expected => {
+      const checkbox = document.querySelector('#payBox [data-mark]');
+      return checkbox && !checkbox.disabled && checkbox.checked === expected;
+    }, paid);
+  }
+  await visitor.locator('#payFor').selectOption('Nguyễn Văn An');
+  assert.equal(await visitor.locator('#payBox [data-mark]').count(), 0, 'a confirmed payment cannot be toggled');
   await go('trips', 'Quản lý chuyến đi');
   await page.getByRole('button', { name: '+ Tạo chuyến đi', exact: true }).click();
   await page.getByLabel('Tên nhóm', { exact: true }).fill('Nhóm B');
@@ -209,7 +264,7 @@ try {
   await visitor.locator('#hero h1').waitFor();
   assert.equal(await visitor.locator('#tripGroup').textContent(), 'Nhóm B');
   assert.equal(await visitor.evaluate(() => localStorage.getItem('beta:travel_name')), null);
-  await visitor.locator('[data-tab="register"]').click();
+  await visitor.locator('[data-go="register"]:visible').click();
   await visitor.locator('#regForm input[name="name"]').fill('Trần Bình');
   await visitor.locator('#regForm button[type="submit"]').click();
   await visitor.locator('#tab-list').getByText('Trần Bình', { exact: true }).waitFor();
@@ -242,9 +297,9 @@ try {
     await visitor.setViewportSize({ width, height: 900 });
     assert.equal(await visitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `public member list fits ${width}px`);
     if (width < 900) {
-      assert.equal(await visitor.locator('.bottom-nav button:not(.nav-brand)').evaluateAll(buttons => buttons.every(button => {
+      assert.equal(await visitor.locator('.bottom-nav button:not(.nav-brand):visible').evaluateAll(buttons => buttons.every(button => {
         const box = button.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.width >= 40 && box.height >= 44;
-      })), true, `all six navigation targets fit and are tappable at ${width}px`);
+      })), true, `all available navigation targets fit and are tappable at ${width}px`);
     }
   }
   await go('trips', 'Quản lý chuyến đi');
@@ -258,13 +313,53 @@ try {
   assert.equal((await visitor.goto(origin + '/t/alpha')).status(), 200);
   await visitor.locator('#hero h1').waitFor();
   const tripStore = fixture.app.locals.store.forTrip(await fixture.app.locals.store.trip('alpha'));
+  const firstActivities = [['07:00', 'Tập trung & khởi hành'], ['09:30', 'Đi thuyền Tràng An'], ['12:00', 'Ăn trưa cùng nhóm']];
   for (let index = 0; index < 12; index++) {
-    await tripStore.save('guide', { title: 'Destination ' + index, content: 'A long description for the trip. '.repeat(15) });
-    await tripStore.save('schedule', { day: 'Day 1', time: '09:00', activity: 'Activity ' + index, note: 'Schedule notes. '.repeat(10) });
+    const [time, activity] = firstActivities[index] || ['15:00', 'Hoạt động ' + index];
+    await tripStore.save('guide', { title: index ? 'Điểm đến ' + index : 'Tràng An', content: 'Nhớ mang theo nước uống và có mặt tại điểm hẹn trước giờ khởi hành. '.repeat(8) });
+    await tripStore.save('schedule', { day: 'Ngày 1 (17/10)', time, activity, note: 'Có mặt tại điểm hẹn trước giờ khởi hành. '.repeat(6) });
     await tripStore.save('comments', { name: 'Member ' + index, content: 'A message in the trip discussion. '.repeat(10) });
   }
+  await tripStore.save('schedule', { day: 'Ngày 2 (18/10)', time: '08:00', activity: 'Tham quan Hang Múa' });
   await visitor.reload();
   await visitor.locator('#hero h1').waitFor();
+  await visitor.locator('.bottom-nav [data-tab="schedule"]').click();
+  await visitor.locator('#scheduleList').getByText('Hoạt động 11', { exact: true }).waitFor();
+  assert.equal(await visitor.locator('[data-tab="schedule"]').getAttribute('aria-current'), 'page');
+  assert.equal(await visitor.locator('#hero').isVisible(), false);
+  await visitor.setViewportSize({ width: 390, height: 844 });
+  await visitor.locator('#daySelect').selectOption({ label: 'Ngày 2 (18/10)' });
+  assert.equal(await visitor.locator('#scheduleList .day:visible').count(), 1);
+  await visitor.getByText('Tham quan Hang Múa', { exact: true }).waitFor();
+  await visitor.locator('#daySelect').selectOption('');
+  const noteToggle = visitor.locator('#scheduleList [data-more]').first();
+  await noteToggle.click();
+  assert.equal(await noteToggle.getAttribute('aria-expanded'), 'true');
+  await noteToggle.click();
+  const tripPanel = visitor.locator('#tab-schedule');
+  await tripPanel.hover();
+  await visitor.mouse.wheel(0, 620);
+  await visitor.waitForFunction(() => document.querySelector('#tab-schedule').scrollTop >= 500);
+  const readingPosition = await tripPanel.evaluate(panel => panel.scrollTop);
+  await visitor.locator('#backTop').waitFor();
+  await capture(visitor, 'schedule-scrolled.png');
+  await visitor.locator('[data-tab="list"]').click();
+  await visitor.locator('[data-tab="schedule"]').click();
+  assert.equal(await tripPanel.evaluate(panel => panel.scrollTop), readingPosition, 'returning preserves scroll');
+  await visitor.locator('.bottom-nav [data-tab="trip"]:not(.nav-brand)').click();
+  assert.equal(await visitor.locator('#tab-trip').evaluate(panel => panel.scrollTop), 0);
+  await visitor.locator('[data-tab="schedule"]').click();
+  assert.equal(await tripPanel.evaluate(panel => panel.scrollTop), readingPosition, 'subsections keep separate positions');
+  await visitor.locator('#backTop').click();
+  assert.equal(await tripPanel.evaluate(panel => panel.scrollTop), 0);
+  await capture(visitor, 'public-schedule-mobile.png');
+  await visitor.locator('.bottom-nav [data-tab="trip"]:not(.nav-brand)').click();
+  await visitor.mouse.move(1, 1);
+  await capture(visitor, 'public-overview-mobile.png');
+  if (screenshots) {
+    await visitor.setViewportSize({ width: 1440, height: 900 });
+    await capture(visitor, 'public-overview-desktop.png');
+  }
   const assertFrame = async tab => {
     const frame = await visitor.evaluate(tab => {
       const rect = element => { const box = element.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, height: box.height }; };
@@ -285,8 +380,19 @@ try {
   let longPanels = 0;
   for (const size of [{ width: 360, height: 640 }, { width: 390, height: 844 }, { width: 844, height: 390 }, { width: 1440, height: 900 }]) {
     await visitor.setViewportSize(size);
-    for (const tab of ['trip', 'register', 'list', 'pay', 'spend', 'comments']) {
-      await visitor.locator(`.bottom-nav button[data-tab="${tab}"]:not(.nav-brand)`).click();
+    const navTargets = visitor.locator('.bottom-nav button:not(.nav-brand):visible');
+    assert.equal(await navTargets.count(), 5);
+    assert.ok(await navTargets.evaluateAll(buttons => buttons.every(button => {
+      const box = button.getBoundingClientRect();
+      return box.width >= 44 && box.height >= 44 && box.right <= innerWidth && box.left >= 0;
+    })), 'all primary navigation buttons fit');
+    for (const tab of ['trip', 'schedule', 'list', 'register', 'estimate', 'pay', 'spend', 'comments']) {
+      if (tab === 'register') {
+        await visitor.locator('#addMember').click();
+      } else {
+        if (tab === 'estimate') await visitor.locator('[data-tab="finance"]').click();
+        await visitor.locator(`button[data-tab="${tab}"]:not(.nav-brand)`).click();
+      }
       await assertFrame(tab);
       if (tab !== 'comments') {
         const scroll = await visitor.locator('#tab-' + tab).evaluate(panel => {
@@ -302,12 +408,14 @@ try {
   assert.ok(longPanels > 0, 'long content was tested');
   await visitor.setViewportSize({ width: 390, height: 420 });
   await visitor.locator('#commentForm textarea').focus();
+  await visitor.locator('#commentForm textarea').fill('Tin nhắn nhiều dòng\n'.repeat(5));
   await assertFrame('comments');
+  await capture(visitor, 'chat-compact.png');
   await visitor.goto(origin);
   await visitor.setViewportSize({ width: 360, height: 420 });
   assert.ok(await visitor.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), 'join page fits a small screen');
   assert.deepEqual(errors, [], 'no uncaught browser errors');
-  console.log('Browser smoke passed: trip isolation, mobile/desktop, fixed viewport on all six tabs, hidden scrollbars, reachable long content, landscape and chat composer on a reduced viewport.');
+  console.log('Browser smoke passed: trip isolation, mobile/desktop, fixed viewport across trip, itinerary, members, registration, finances and chat, hidden scrollbars, reachable long content, landscape and chat composer on a reduced viewport.');
   if (screenshots) console.log('Screenshots saved to test-results/');
 } finally {
   try { if (browser) await browser.close(); }

@@ -114,7 +114,16 @@ async function tripsPage() {
   state.trips = await api('/trips'); renderTripSelect();
   if (state.page !== 'trips') return;
   $('#pageActions').innerHTML = '<button type="button" class="primary" data-create-trip>+ Tạo chuyến đi</button>';
-  $('#pageContent').innerHTML = state.trips.length ? state.trips.map(trip => `<section class="panel trip-row"><div><h2>${esc(trip.name)}</h2><p class="muted">${esc(trip.groupName)} · /t/${esc(trip.slug)} · ${trip.active ? 'Đang mở' : 'Đã đóng link'}</p></div><div class="actions">${trip.slug === state.trip?.slug ? '<span class="save-state">Đang chọn</span>' : `<button class="primary" data-select-trip="${esc(trip.slug)}">Chọn chuyến này</button>`}<button data-edit-trip="${esc(trip.slug)}">Sửa</button><button data-copy-trip="${esc(trip.slug)}">Sao chép link</button></div></section>`).join('') : '<div class="empty">Chưa có chuyến đi. Tạo chuyến đầu tiên để cấp link riêng cho nhóm.</div>';
+  $('#pageContent').innerHTML = state.trips.length ? state.trips.map(trip => `<section class="panel trip-row">
+    <div class="trip-row-info">
+      <div class="trip-row-heading"><h2>${esc(trip.name)}</h2>
+        <span class="trip-status ${trip.active ? 'open' : 'closed'}">${trip.active ? 'Đang mở' : 'Đã đóng link'}</span></div>
+      <p class="muted">${esc(trip.groupName)} · /t/${esc(trip.slug)}</p>
+    </div>
+    <div class="actions">${trip.slug === state.trip?.slug ? '<span class="save-state">Đang chọn</span>' : `<button class="primary" data-select-trip="${esc(trip.slug)}">Chọn chuyến này</button>`}
+      <button data-edit-trip="${esc(trip.slug)}">Sửa</button><button data-copy-trip="${esc(trip.slug)}">Sao chép link</button>
+    </div>
+  </section>`).join('') : '<div class="empty">Chưa có chuyến đi. Tạo chuyến đầu tiên để cấp link riêng cho nhóm.</div>';
 }
 function openTripEditor(slug) {
   const trip = slug ? state.trips.find(trip => trip.slug === slug) : { active: true };
@@ -133,6 +142,7 @@ async function navigate(page, force = false) {
   if (!force && !leaveEdits()) return;
   if (state.trip && sheet.unsaved()) { try { await reload(); } catch (error) { return pageError(error); } }
   if (!state.trip && page !== 'trips') page = 'trips';
+  if (page !== state.page || state.switching) window.scrollTo(0, 0);
   state.dirty = false; state.page = page; state.query = '';
   renderTripSelect();
   $('#pageTitle').textContent = pages[page];
@@ -142,6 +152,8 @@ async function navigate(page, force = false) {
   const siblings = (menu().find(([, keys]) => keys.includes(page)) || [null, []])[1];
   $('#pageTabs').hidden = siblings.length < 2;
   $('#pageTabs').innerHTML = siblings.map(key => `<button type="button" data-page="${key}" aria-current="${key === page ? 'page' : 'false'}">${esc(pages[key])}</button>`).join('');
+  const currentTab = $('#pageTabs [aria-current="page"]');
+  if (currentTab) $('#pageTabs').scrollLeft = currentTab.offsetLeft - $('#pageTabs').offsetLeft - 12;
   try {
     if (page === 'trips') await tripsPage();
     else if (page === 'overview') overview();
@@ -160,6 +172,7 @@ function overview() {
   const received = members.reduce((sum, member) => sum + member.paid, 0);
   const spent = expenses.reduce((sum, expense) => sum + expense.amount, 0);
   const stats = [['Người tham gia', adults + children, 'members'], ['Đã thu', money(received), 'members'], ['Đã chi', money(spent), 'expenses'], ['Quỹ còn lại', money(received - spent), 'expenses']];
+  const dates = [info.ngay_di, info.ngay_ve].filter(Boolean).map(showDate).join(' → ');
   const count = test => members.filter(test).length;
   const claims = count(m => m.claimed > m.paid), rooms = count(m => !m.room), teams = estimateGroups.some(g => !g.people) ? count(m => !m.team) : 0;
   const todo = [
@@ -170,9 +183,27 @@ function overview() {
     !info.tam_thu && ['Chưa đặt mức tạm thu', 'info'],
     !info.anh_qr && !info.so_tai_khoan && ['Chưa có tài khoản nhận tiền', 'info'],
   ].filter(Boolean);
-  $('#pageContent').innerHTML = `<div class="stats">${stats.map(([label, value, page]) => `<button type="button" class="stat" data-go="${page}"><small>${label}</small><strong>${esc(value)}</strong></button>`).join('')}</div>
-    <section class="panel"><h2>Cần làm</h2>${todo.length ? todo.map(([label, page]) => `<button type="button" class="todo" data-go="${page}">${esc(label)}<span>→</span></button>`).join('') : '<p class="muted">Mọi thứ đã xong 👍</p>'}</section>
-    <section class="panel share-panel"><h2>Link gửi cho nhóm</h2>${state.trip.active ? '' : '<p class="muted">Link đang đóng. Mở lại trong Cài đặt.</p>'}<div class="actions"><a href="/t/${esc(state.trip.slug)}" target="_blank" rel="noopener">${esc(location.origin + '/t/' + state.trip.slug)}</a><button type="button" data-copy-trip="${esc(state.trip.slug)}">Sao chép</button></div></section>`;
+  $('#pageContent').innerHTML = `<section class="trip-banner">
+      <div>
+        <div class="trip-banner-context"><span>${esc(state.trip.groupName)}</span>
+          <span class="trip-status ${state.trip.active ? 'open' : 'closed'}">${state.trip.active ? 'Link đang mở' : 'Link đã đóng'}</span></div>
+        <h2>${esc(info.ten_chuyen_di || state.trip.name)}</h2>
+        ${dates || info.dia_diem ? `<p>${[info.dia_diem, dates].filter(Boolean).map(esc).join(' · ')}</p>` : ''}
+      </div>
+      <button type="button" data-go="info">Sửa thông tin</button>
+    </section>
+    <div class="stats">${stats.map(([label, value, page]) =>
+      `<button type="button" class="stat" data-go="${page}"><small>${label}</small><strong>${esc(value)}</strong><span aria-hidden="true">↗</span></button>`).join('')}</div>
+    <div class="overview-panels">
+      <section class="panel"><h2>Cần làm</h2>${todo.length ? todo.map(([label, page]) =>
+        `<button type="button" class="todo" data-go="${page}">${esc(label)}<span aria-hidden="true">→</span></button>`).join('') : '<p class="muted">Các mục cần cập nhật đã hoàn tất.</p>'}</section>
+      <section class="panel share-panel">
+        <h2>Link gửi cho nhóm</h2>
+        ${state.trip.active ? '<p class="muted">Thành viên mở link để xem và đăng ký chuyến đi.</p>' : '<p class="muted">Mở lại link trong Cài đặt để nhóm có thể truy cập.</p>'}
+        <a class="share-url" href="/t/${esc(state.trip.slug)}" target="_blank" rel="noopener">${esc(location.origin + '/t/' + state.trip.slug)}</a>
+        <button type="button" data-copy-trip="${esc(state.trip.slug)}">Sao chép link</button>
+      </section>
+    </div>`;
 }
 
 function fieldsHtml(fields, row = {}) {

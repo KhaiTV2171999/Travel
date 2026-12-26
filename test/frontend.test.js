@@ -22,6 +22,9 @@ test('Vercel static frontend proxies login, CSRF, trips and images without expos
   const fixture = await createTestFrontend(); t.after(fixture.close);
   const url = fixture.origin;
   for (const path of ['/', '/admin', '/t/test-trip', '/admin/admin.js', '/app.js']) assert.equal((await fetch(url + path)).status, 200, path);
+  const landingImage = await fetch(url + '/assets/travel-landscape.webp');
+  assert.equal(landingImage.status, 200);
+  assert.match(landingImage.headers.get('content-type'), /image\/webp/);
   for (const path of ['/.env', '/server.js', '/server/postgres.js', '/package.json', '/test/server.test.js']) assert.equal((await fetch(url + path)).status, 404, path);
   assert.equal((await fetch(url + '/healthz')).status, 200);
   const login = await fetch(url + '/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url }, body: JSON.stringify({ username: 'admin', password: 'test-password-1234' }) });
@@ -46,8 +49,8 @@ test('Vercel static frontend proxies login, CSRF, trips and images without expos
   assert.equal((await fetch(url + '/api/admin/trips', { headers: { Cookie: cookie } })).headers.get('cache-control'), 'no-store');
   await fetch(url + '/api/admin/logout', { method: 'POST', headers });
   assert.equal((await fetch(url + '/api/admin/trips', { headers: { Cookie: cookie } })).status, 401);
-  const files = await readdir(fixture.outputDirectory, { recursive: true });
-  assert.equal(files.filter(path => path.endsWith('.html') || path.endsWith('.js') || path.endsWith('.css')).length, Object.keys(frontendFiles).length);
+  const files = await readdir(fixture.outputDirectory, { recursive: true, withFileTypes: true });
+  assert.equal(files.filter(entry => entry.isFile()).length, Object.keys(frontendFiles).length);
   await writeFile(join(fixture.outputDirectory, '.env'), 'FAKE_SECRET=must-not-publish');
   await assert.rejects(buildFrontend(fixture.outputDirectory), /ngoài giao diện/);
 });

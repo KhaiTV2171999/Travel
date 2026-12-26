@@ -173,6 +173,7 @@ export async function createApp(options = {}) {
   for (const file of ['styles.css', 'app.js', 'join.js', 'estimate.js']) {
     app.get('/' + file, (req, res) => res.sendFile(join(root, file), { maxAge: 0 }));
   }
+  app.get('/assets/travel-landscape.webp', (req, res) => res.sendFile(join(root, 'assets', 'travel-landscape.webp')));
   app.get(['/admin', '/admin/'], (req, res) => res.sendFile(join(root, 'admin/index.html')));
   for (const file of ['admin.js', 'sheet.js', 'admin.css', 'schema.js']) app.get('/admin/' + file, (req, res) => res.sendFile(join(root, 'admin', file)));
   app.use((req, res) => res.status(404).json({ ok: false, error: 'Không tìm thấy trang' }));

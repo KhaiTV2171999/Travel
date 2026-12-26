@@ -3,63 +3,81 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#f9733b">
+<meta name="theme-color" content="#f4f5ef">
 <title>Chuyến du lịch</title>
-<link rel="stylesheet" href="/styles.css?v=46">
+<link rel="stylesheet" href="/styles.css?v=48">
 </head>
 <body>
 
 <main>
   <header class="trip-context" id="tripContext" hidden>
-    <div><span id="tripSync">CHUYẾN ĐI CỦA NHÓM</span><strong id="tripGroup"></strong></div>
-    <a href="/">Đổi chuyến ↗</a>
+    <span class="travel-mark mobile-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 3 3 10l8 3 3 8zM11 13 21 3"/></svg></span>
+    <div class="trip-identity"><span id="tripSync">Chuyến đi của nhóm</span><strong id="tripGroup"></strong></div>
+    <button id="backTop" type="button" aria-label="Về đầu mục" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l7-7 7 7M12 5v15"/></svg>
+    </button>
+    <a href="/">Đổi chuyến <span aria-hidden="true">↗</span></a>
   </header>
   <div id="loading" class="state">
-    <div class="loader">🧳</div>
-    <div>Đang xếp hành lý…</div>
+    <div class="loader" aria-hidden="true"></div>
+    <div role="status">Đang tải chuyến đi…</div>
   </div>
   <div id="error" class="state" hidden>
-    <div style="font-size:48px">🙈</div>
-    <div id="errorMsg">Không tải được dữ liệu</div>
+    <div id="errorMsg" role="alert">Không tải được dữ liệu</div>
     <button class="btn primary" id="retryBtn" type="button">Thử lại</button>
     <a href="/">Chọn chuyến khác</a>
   </div>
 
+  <nav class="subtabs" id="subtabs" aria-label="Chi phí" hidden>
+    <button type="button" data-tab="spend">Quỹ chung</button>
+    <button type="button" data-tab="pay">Nộp tiền</button>
+    <button type="button" data-tab="estimate" hidden>Dự trù</button>
+    <button type="button" data-tab="budget" hidden>Khái toán</button>
+  </nav>
+
   <!-- 1. Giới thiệu chuyến đi -->
   <section id="tab-trip" class="tab" hidden>
-    <div class="hero" id="hero"></div>
-    <button type="button" class="crowd" id="crowd" data-go="list" hidden></button>
-    <nav class="subtabs" id="subtabs" role="tablist" aria-label="Mục chuyến đi"></nav>
     <div class="page">
-      <!-- data-panel: mục thuộc tab con nào -->
-      <section id="sec-info" class="card" data-panel="overview" hidden></section>
-      <section id="sec-guide" data-panel="overview" hidden>
-        <h2 class="section-title">🗺️ Điểm đến</h2>
-        <div class="guide-list" id="guideList"></div>
-      </section>
-      <section id="sec-food" data-panel="overview" hidden>
-        <h2 class="section-title">🍜 Ăn uống</h2>
-        <div class="guide-list" id="foodList"></div>
-      </section>
-      <section id="sec-hotel" data-panel="overview" hidden>
-        <h2 class="section-title">🏨 Khách sạn</h2>
-        <div class="guide-list" id="hotelList"></div>
-      </section>
-      <section id="sec-gallery" data-panel="overview" hidden>
-        <h2 class="section-title">📸 Hình ảnh</h2>
-        <div class="gallery" id="gallery"></div>
-      </section>
-      <section id="sec-schedule" data-panel="schedule" hidden>
-        <div id="scheduleList"></div>
-      </section>
-      <section id="sec-estimate" data-panel="estimate" hidden>
-        <div id="estimateBox"></div>
-      </section>
-      <section id="sec-budget" class="card" data-panel="budget" hidden>
-        <div id="budgetBox"></div>
-      </section>
-      <div class="card empty" id="tripEmpty" hidden>🛠️ Thông tin chuyến đi đang được cập nhật,<br>quay lại sau nhé!</div>
+      <div id="tripOverview" class="trip-overview">
+        <div class="hero" id="hero"></div>
+        <section id="crowd" class="card"></section>
+        <div class="overview-main">
+          <section id="sec-info" class="card" hidden></section>
+          <section id="sec-guide" hidden>
+            <h2 class="section-title">Điểm đến</h2>
+            <div class="guide-list" id="guideList"></div>
+          </section>
+          <section id="sec-food" hidden>
+            <h2 class="section-title">Ăn uống</h2>
+            <div class="guide-list" id="foodList"></div>
+          </section>
+          <section id="sec-hotel" hidden>
+            <h2 class="section-title">Khách sạn</h2>
+            <div class="guide-list" id="hotelList"></div>
+          </section>
+          <section id="sec-gallery" hidden>
+            <h2 class="section-title">Hình ảnh</h2>
+            <div class="gallery" id="gallery"></div>
+          </section>
+        </div>
+      </div>
     </div>
+  </section>
+
+  <section id="tab-schedule" class="tab" hidden>
+    <div class="page">
+      <div class="day-picker" hidden>
+        <label for="daySelect">Lịch trình</label>
+        <select id="daySelect"></select>
+      </div>
+      <div id="scheduleList"></div>
+    </div>
+  </section>
+  <section id="tab-estimate" class="tab" hidden>
+    <div class="page"><div id="estimateBox"></div></div>
+  </section>
+  <section id="tab-budget" class="tab" hidden>
+    <div class="page"><div class="card" id="budgetBox"></div></div>
   </section>
 
   <!-- 2. Đăng ký thành viên -->
@@ -67,12 +85,10 @@
     <div class="page-hero">
       <div class="row">
         <div>
-          <h1>Đi cùng tụi mình nhé!</h1>
-          <p>Điền vài thông tin là xong 🌴</p>
+          <button type="button" class="text-action" id="cancelRegister">← Quay lại</button>
+          <h1 tabindex="-1">Đăng ký tham gia</h1>
         </div>
       </div>
-      <div class="deco">🏖️</div>
-      <svg class="waves" viewBox="0 0 1440 100" preserveAspectRatio="none" aria-hidden="true"><path fill="currentColor" d="M0,50 C240,100 480,0 720,40 C960,80 1200,20 1440,50 L1440,100 L0,100 Z"/></svg>
     </div>
     <div class="page">
       <p class="notice" id="regClosed" hidden>⏰ Đã hết hạn đăng ký. Liên hệ người tổ chức nếu bạn vẫn muốn tham gia nhé!</p>
@@ -80,18 +96,17 @@
         <fieldset id="regFields">
           <label class="field">
             <span>Tên của bạn *</span>
-            <input type="text" name="name" maxlength="100" autocomplete="name" placeholder="VD: Nguyễn Văn A" required>
+            <input type="text" name="name" maxlength="100" autocomplete="name" placeholder="Ví dụ: Nguyễn Văn A" required>
           </label>
 
           <label class="toggle-row">
-            <span class="emo">👨‍👩‍👧</span>
-            <span class="txt"><b>Có người nhà đi cùng</b><small>Vợ/chồng, con cái, bố mẹ…</small></span>
+            <span class="txt"><b>Có người đi cùng</b><small>Thêm người lớn hoặc trẻ em</small></span>
             <input type="checkbox" name="family" class="switch" id="familyToggle">
           </label>
 
           <div class="family-box" id="familyFields" hidden>
             <div class="stepper-row" style="--c:var(--coral)">
-              <span class="who"><span class="emo">🧑</span><span>Người lớn<small>Không tính bạn</small></span></span>
+              <span class="who"><span>Người lớn<small>Không tính bạn</small></span></span>
               <div class="stepper">
                 <button type="button" data-step="-1" aria-label="Giảm">−</button>
                 <input type="number" name="adults" value="0" min="0" max="20" inputmode="numeric" aria-label="Số người lớn">
@@ -99,7 +114,7 @@
               </div>
             </div>
             <div class="stepper-row" style="--c:var(--sky)">
-              <span class="who"><span class="emo">🧒</span><span>Trẻ em</span></span>
+              <span class="who">Trẻ em</span>
               <div class="stepper">
                 <button type="button" data-step="-1" aria-label="Giảm">−</button>
                 <input type="number" name="children" value="0" min="0" max="20" inputmode="numeric" aria-label="Số trẻ em">
@@ -110,11 +125,11 @@
 
           <label class="field">
             <span>Ghi chú</span>
-            <textarea name="note" maxlength="500" rows="3" placeholder="Ăn chay, say xe, muốn ở cùng ai… 🙂"></textarea>
+            <textarea name="note" maxlength="500" rows="3" placeholder="Yêu cầu ăn uống, xếp phòng…"></textarea>
           </label>
 
-          <p class="form-error" id="regError" hidden></p>
-          <button class="btn primary block cta" type="submit">🎉 Đăng ký ngay</button>
+          <p class="form-error" id="regError" role="alert" hidden></p>
+          <button class="btn primary block cta" type="submit">Gửi đăng ký</button>
         </fieldset>
       </form>
     </div>
@@ -122,19 +137,6 @@
 
   <!-- Nộp tiền -->
   <section id="tab-pay" class="tab" hidden>
-    <div class="page-hero">
-      <div class="row">
-        <div>
-          <h1>Nộp tiền</h1>
-          <p>Chỉ tính người lớn 💸</p>
-        </div>
-        <button class="icon-btn" type="button" data-refresh="members" aria-label="Tải lại">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>
-        </button>
-      </div>
-      <div class="deco">💰</div>
-      <svg class="waves" viewBox="0 0 1440 100" preserveAspectRatio="none" aria-hidden="true"><path fill="currentColor" d="M0,50 C240,100 480,0 720,40 C960,80 1200,20 1440,50 L1440,100 L0,100 Z"/></svg>
-    </div>
     <div class="page">
       <div id="payBox"></div>
     </div>
@@ -142,19 +144,6 @@
 
   <!-- Chi tiêu: sổ quỹ chuyến đi -->
   <section id="tab-spend" class="tab" hidden>
-    <div class="page-hero">
-      <div class="row">
-        <div>
-          <h1>Chi tiêu</h1>
-          <p>Sổ quỹ chuyến đi 🧾</p>
-        </div>
-        <button class="icon-btn" type="button" data-refresh="expenses" aria-label="Tải lại">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>
-        </button>
-      </div>
-      <div class="deco">🧾</div>
-      <svg class="waves" viewBox="0 0 1440 100" preserveAspectRatio="none" aria-hidden="true"><path fill="currentColor" d="M0,50 C240,100 480,0 720,40 C960,80 1200,20 1440,50 L1440,100 L0,100 Z"/></svg>
-    </div>
     <div class="page">
       <div id="spendBox"></div>
     </div>
@@ -164,22 +153,18 @@
   <section id="tab-list" class="tab" hidden>
     <div class="page-hero">
       <div class="row">
-        <div>
-          <h1>Hội đồng hành</h1>
-          <p>Những người bạn cùng lên đường 🙌</p>
-        </div>
+        <h1 tabindex="-1">Thành viên</h1>
+        <button id="addMember" type="button" class="btn primary sm" data-go="register">+ Đăng ký</button>
         <button class="icon-btn" type="button" data-refresh="members" aria-label="Tải lại">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>
         </button>
       </div>
-      <div class="deco">🚌</div>
-      <svg class="waves" viewBox="0 0 1440 100" preserveAspectRatio="none" aria-hidden="true"><path fill="currentColor" d="M0,50 C240,100 480,0 720,40 C960,80 1200,20 1440,50 L1440,100 L0,100 Z"/></svg>
     </div>
     <div class="page">
       <div class="stats" id="memberStats"></div>
       <div class="search">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input type="text" id="memberSearch" placeholder="Tìm tên, phòng…" aria-label="Tìm kiếm">
+        <input type="search" id="memberSearch" placeholder="Tìm tên, phòng hoặc ghi chú" aria-label="Tìm kiếm">
       </div>
       <ul class="member-list" id="memberList"></ul>
     </div>
@@ -192,7 +177,7 @@
         <div class="faces" id="chatFaces"></div>
         <div class="chat-title">
           <b id="chatTitle">Trò chuyện</b>
-          <small id="chatSub">Hỏi đáp, rủ rê, chia sẻ</small>
+          <small id="chatSub">Thảo luận cùng nhóm</small>
         </div>
         <button class="icon-btn" type="button" data-refresh="comments" aria-label="Tải lại">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>
@@ -204,7 +189,7 @@
       <form id="commentForm" class="composer" novalidate>
         <p class="form-error" id="commentError" hidden></p>
         <div class="composer-name" id="nameRow">
-          <input type="text" name="name" maxlength="100" autocomplete="name" placeholder="Tên của bạn (chỉ nhập lần đầu)">
+          <input type="text" name="name" maxlength="100" autocomplete="name" aria-label="Tên của bạn" placeholder="Tên của bạn (chỉ nhập lần đầu)">
         </div>
         <div class="composer-me" id="meRow" hidden>
           Đang nhắn với tên <b id="meName"></b> · <button type="button" class="link-btn" id="changeName">Đổi</button>
@@ -218,29 +203,26 @@
       </form>
     </div>
   </section>
+
 </main>
 
 <nav class="bottom-nav" aria-label="Điều hướng">
-  <button type="button" class="nav-brand" data-tab="trip" id="navBrand">✈️ Chuyến du lịch</button>
+  <button type="button" class="nav-brand" data-tab="trip"><span class="travel-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 3 3 10l8 3 3 8zM11 13 21 3"/></svg></span> Travel</button>
   <button type="button" data-tab="trip" aria-current="page">
     <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/></svg></span>
     Chuyến đi
   </button>
-  <button type="button" data-tab="register">
-    <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M19 8v6M16 11h6"/></svg></span>
-    Đăng ký
+  <button type="button" data-tab="schedule" hidden>
+    <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M7 15h3m4 0h3"/></svg></span>
+    Lịch trình
   </button>
   <button type="button" data-tab="list">
     <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="8" cy="8" r="3.5"/><circle cx="17" cy="9" r="2.5"/><path d="M2 20c0-3.5 2.5-5.5 6-5.5s6 2 6 5.5M15 14.6c3.4-.4 6 1.3 6 4.9"/></svg></span>
-    Danh sách
+    Thành viên
   </button>
-  <button type="button" data-tab="spend">
-    <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></span>
-    Chi tiêu
-  </button>
-  <button type="button" data-tab="pay">
+  <button type="button" data-tab="finance">
     <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M3 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1H5a2 2 0 0 0-2 2z"/><path d="M3 9v8a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7H5"/><circle cx="16.5" cy="14" r="1.2"/></svg></span>
-    Nộp tiền
+    Chi phí
   </button>
   <button type="button" data-tab="comments">
     <span class="nav-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"/></svg></span>
@@ -251,6 +233,6 @@
 <div class="toast" id="toast" role="status"></div>
 
 <script src="/estimate.js?v=1"></script>
-<script src="/app.js?v=47"></script>
+<script src="/app.js?v=49"></script>
 </body>
 </html>
