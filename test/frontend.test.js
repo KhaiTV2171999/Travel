@@ -10,6 +10,10 @@ import { originConfig, productionFrontend } from '../server/origins.js';
 test('Render allows only the configured production frontend and backend origins', () => {
   const config = originConfig({}, { RENDER: 'true', RENDER_EXTERNAL_URL: 'https://travel-ik8t.onrender.com' });
   assert.equal(config.origins.has(productionFrontend), true);
+  assert.equal(config.origins.has('https://cungdichoithoi.funi.io.vn'), true);
+  assert.equal(config.origins.has('https://other.funi.io.vn'), false);
+  assert.equal(config.origins.has('http://cungdichoithoi.funi.io.vn'), false);
+  assert.equal(originConfig({}, {}).origins.size, 0);
   assert.equal(config.origins.has('https://cungdichoithoi.vercel.app'), true);
   assert.equal(config.origins.has('https://travel-ik8t.onrender.com'), true);
   assert.equal(config.origins.has('https://fake-cungdichoithoi.vercel.app'), false);

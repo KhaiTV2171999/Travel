@@ -1,9 +1,10 @@
-export const productionFrontend = 'https://cungdichoithoi.vercel.app';
+export const productionFrontend = 'https://cungdichoithoi.funi.io.vn';
+const renderFrontends = [productionFrontend, 'https://cungdichoithoi.vercel.app'];
 
 export function originConfig(options = {}, env = process.env) {
   const configured = options.publicOrigin !== undefined
     ? [options.publicOrigin]
-    : [env.PUBLIC_ORIGIN, env.RENDER_EXTERNAL_URL, ...(env.RENDER === 'true' ? [productionFrontend] : [])];
+    : [env.PUBLIC_ORIGIN, env.RENDER_EXTERNAL_URL, ...(env.RENDER === 'true' ? renderFrontends : [])];
   const extra = options.allowedOrigins ?? (env.ALLOWED_ORIGINS || '').split(',');
   const origins = new Set();
   for (const input of [...configured, ...extra].filter(Boolean)) {
