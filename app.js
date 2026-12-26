@@ -43,7 +43,7 @@ const store = {
 /* ---------- Gọi backend ---------- */
 function call(fn, arg) {
   if (!API_URL) return Promise.reject(new Error('Chưa cấu hình API_URL trong app.js'));
-  const gets = { getData: 'data', getMembers: 'members', getComments: 'comments', getExpenses: 'expenses' };
+  const gets = { getData: 'data', getMembers: 'members', getComments: 'comments', getExpenses: 'expenses', getCollect: 'collect' };
   const posts = { register: 'register', addComment: 'comment', markPaid: 'markPaid' };
   const req = gets[fn]
     ? fetch(API_URL + '?action=' + gets[fn])
@@ -131,17 +131,19 @@ function membersChanged() {
 
 function refresh(kind, btn) {
   if (!state.data) return;
-  const fn = { members: 'getMembers', comments: 'getComments', expenses: 'getExpenses' }[kind];
+  const fn = { members: 'getMembers', comments: 'getComments', expenses: 'getExpenses', collect: 'getCollect' }[kind];
   if (btn) btn.classList.add('spinning');
   call(fn)
     .then(v => {
       // Không vẽ lại nếu không có gì mới (tránh giật khi tự tải tin mỗi 15 giây)
-      if (JSON.stringify(v) === JSON.stringify(state.data[kind])) return;
-      state.data[kind] = v;
+      const current = kind === 'collect' ? { collects: state.data.collects, receipts: state.data.receipts } : state.data[kind];
+      if (JSON.stringify(v) === JSON.stringify(current)) return;
+      if (kind === 'collect') Object.assign(state.data, v); else state.data[kind] = v;
       cache.save();
       if (kind === 'members') membersChanged();
       if (kind === 'comments') update('comments');
       if (kind === 'expenses') update('spend');
+      if (kind === 'collect') update('pay');
     })
     .catch(err => btn && toast(err.message))
     .finally(() => btn && btn.classList.remove('spinning'));
@@ -188,6 +190,7 @@ function showTab(tab, skipRefresh) {
   if (reselected) panel.scrollTop = 0;
   if (ready && !skipRefresh) {
     if (tab === 'list' || group === 'finance') refresh('members');
+    if (tab === 'list' || tab === 'pay') refresh('collect');
     if (tab === 'spend') refresh('expenses');
     if (tab === 'comments') refresh('comments');
   }
@@ -515,6 +518,28 @@ function financeHeader(title, kind) {
     </button></div>`;
 }
 
+// Các khoản thành viên đã nộp, chia theo mục thu: "Tiền cọc 500.000 đ · Đợt 1 200.000 đ"
+function paidItems(m) {
+  const own = (state.data.receipts || []).filter(x => norm(x.member) === norm(m.name));
+  const rest = (m.paid || 0) - own.reduce((s, x) => s + x.amount, 0); // số nhập tay từ trước, chưa thuộc mục nào
+  const parts = [...own.map(x => `<span class="paid-chip"><i>${esc(x.item)}</i> ${money(x.amount)}</span>`), rest > 0 ? `<span class="paid-chip"><i>Khác</i> ${money(rest)}</span>` : ''].join('');
+  return (parts ? `<div class="paid-items">${parts}</div>` : '') + (m.payNote ? `<div class="muted small">📝 ${esc(m.payNote)}</div>` : '');
+}
+
+// Bảng thu theo từng mục (cột do người tổ chức tạo) – hiện kể cả khi chưa đặt mức tạm thu
+function collectTable() {
+  const me = norm(store.get('travel_name')), members = state.data.members;
+  const cols = state.data.collects || [], cells = state.data.receipts || [];
+  const table = cols.length ? `<div class="card"><h3>📊 Bảng thu theo mục</h3>
+    <div class="collect-wrap"><table class="collect-table"><thead><tr><th>Tên</th>${cols.map(c => `<th>${esc(c.name)}</th>`).join('')}<th>Đã nộp</th><th>Ghi chú</th></tr></thead>
+    <tbody>${members.map(m => `<tr class="${me && norm(m.name) === me ? 'me' : ''}"><th>${esc(m.name)}</th>${cols.map(c => {
+      const cell = cells.find(x => norm(x.member) === norm(m.name) && x.item === c.name);
+      return `<td>${cell ? money(cell.amount) : '–'}</td>`;
+    }).join('')}<td><b>${money(m.paid || 0)}</b></td><td class="note">${esc(m.payNote || '')}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><th>Tổng</th>${cols.map(c => `<td>${money(cells.filter(x => x.item === c.name).reduce((t, x) => t + x.amount, 0))}</td>`).join('')}<td>${money(members.reduce((t, m) => t + (m.paid || 0), 0))}</td><td></td></tr></tfoot></table></div></div>` : '';
+  return table;
+}
+
 function renderPayment() {
   const { info, members } = state.data;
   const fee = infoMoney(info, 'tam_thu') || infoMoney(info, 'phi_nguoi_lon'); // tên cũ: Phí người lớn
@@ -526,7 +551,7 @@ function renderPayment() {
   if (!per || !members.length) {
     $('#payBox').innerHTML = `<div class="card empty">${!per
       ? '🛠️ Chưa có thông tin nộp tiền.<br>Người tổ chức chưa cập nhật mức tạm thu.'
-      : '🙋 Chưa có ai đăng ký.'}</div>`;
+      : '🙋 Chưa có ai đăng ký.'}</div>${collectTable()}`;
     return;
   }
 
@@ -634,13 +659,13 @@ function renderPayment() {
     <ul class="pay-list">
       ${rows.map(r => `<li class="pay-row ${me && norm(r.m.name) === me ? 'me' : ''}">
           <div class="pay-who"><b>${esc(r.m.name)}</b>
-            <div class="muted small">${r.adults} người lớn · ${money(r.due)}${r.paid ? ` · đã nộp ${money(r.paid)}` : ''}</div></div>
+            <div class="muted small">${r.adults} người lớn · ${money(r.due)}${r.paid ? ` · đã nộp ${money(r.paid)}` : ''}</div>${paidItems(r.m)}</div>
           ${status(r)}
         </li>`).join('')}
     </ul>
   </div>`;
 
-  $('#payBox').innerHTML = `<div class="pay-col">${transfer}${summary}</div>${list}`;
+  $('#payBox').innerHTML = `<div class="pay-col">${transfer}${summary}</div>${list}${collectTable()}`;
 }
 
 // Tích / bỏ tích "đã nộp"
@@ -883,7 +908,8 @@ function renderMembers() {
   const row = ({ m, i }) => {
     const others = (mates.get(m.room.trim()) || []).filter(x => x !== m);
     const details = (others.length ? `<span class="m-mate">🤝 Ghép với <b>${others.map(x => esc(x.name)).join(', ')}</b></span>` : '')
-      + (m.note ? `<span>📝 ${esc(m.note)}</span>` : '');
+      + (m.note ? `<span>📝 ${esc(m.note)}</span>` : '')
+      + (m.paid ? `<span>💰 Đã nộp ${(state.data.receipts || []).filter(x => norm(x.member) === norm(m.name)).map(x => `${esc(x.item)} ${money(x.amount)}`).join(' · ') || money(m.paid)}</span>` : '');
     const isMe = me && norm(m.name) === me;
     return `<li class="m-row ${isMe ? 'me' : ''}">
       <span class="m-idx">${i + 1}</span>

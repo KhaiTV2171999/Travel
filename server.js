@@ -63,8 +63,9 @@ export async function createApp(options = {}) {
   app.get(publicBase, async (req, res) => {
     const action = req.query.action || 'data';
     if (action === 'data') return ok(res, await req.tripStore.publicData());
-    if (['members', 'comments', 'expenses'].includes(action)) {
+    if (['members', 'comments', 'expenses', 'collect'].includes(action)) {
       if (action === 'expenses') return ok(res, (await req.tripStore.publicData()).expenses);
+      if (action === 'collect') return ok(res, { collects: await req.tripStore.list('collects'), receipts: await req.tripStore.list('receipts') });
       const rows = await req.tripStore.list(action);
       return ok(res, action === 'comments' ? rows.slice(0, 200) : rows);
     }
@@ -175,7 +176,7 @@ export async function createApp(options = {}) {
   }
   app.get('/assets/travel-landscape.webp', (req, res) => res.sendFile(join(root, 'assets', 'travel-landscape.webp')));
   app.get(['/admin', '/admin/'], (req, res) => res.sendFile(join(root, 'admin/index.html')));
-  for (const file of ['admin.js', 'sheet.js', 'admin.css', 'schema.js']) app.get('/admin/' + file, (req, res) => res.sendFile(join(root, 'admin', file)));
+  for (const file of ['admin.js', 'sheet.js', 'collect.js', 'admin.css', 'schema.js']) app.get('/admin/' + file, (req, res) => res.sendFile(join(root, 'admin', file)));
   app.use((req, res) => res.status(404).json({ ok: false, error: 'Không tìm thấy trang' }));
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);

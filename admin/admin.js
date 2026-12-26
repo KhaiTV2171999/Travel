@@ -1,5 +1,6 @@
 import { collections, infoFields, tripFields } from './schema.js';
 import { createSheet } from './sheet.js';
+import { createCollect } from './collect.js';
 
 const $ = selector => document.querySelector(selector);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
@@ -7,12 +8,14 @@ const number = value => new Intl.NumberFormat('vi-VN').format(value || 0);
 const money = value => number(value) + ' đ';
 const state = { csrf: '', data: null, trip: null, trips: [], switching: false, page: 'trips', editing: null, query: '', dirty: false, uploads: 0 };
 const sheet = createSheet({ state, api, esc, toast, showError: pageError });
+const collect = createCollect({ state, api, esc, toast, showError: pageError, number, money, reload: () => reload() });
 const pages = { trips: 'Quản lý chuyến đi', overview: 'Tổng quan', info: 'Thông tin chuyến đi', ...Object.fromEntries(Object.entries(collections).map(([key, def]) => [key, def.label])), rooms: 'Ghép phòng', media: 'Ảnh đã tải lên', backup: 'Sao lưu' };
 // Mỗi dòng là một mục trong menu; mục có nhiều trang thì hiện các trang thành tab trên đầu màn hình.
 // "Khái toán" đã được thay bằng Dự trù chi phí, chỉ hiện với chuyến cũ còn dữ liệu.
 const menu = () => [
   ['Tổng quan', ['overview']],
   ['Thành viên', ['members', 'rooms', 'comments']],
+  ['Thu tiền', ['collect']],
   ['Dự trù chi phí', ['estimates']],
   ['Chi tiêu', ['expenses', ...(state.data?.budget.length ? ['budget'] : [])]],
   ['Nội dung chuyến đi', ['info', 'schedule', 'guide', 'food', 'hotel', 'gallery']],
@@ -20,6 +23,7 @@ const menu = () => [
 ];
 const notes = {
   members: 'Chọn người ghép phòng, sửa nhóm, số tiền ngay trong bảng – tự lưu.',
+  collect: 'Hàng là danh sách thành viên (tự đồng bộ). Thêm mục thu thành cột mới, gõ số tiền vào ô – tự lưu và cộng vào "Đã nộp".',
   rooms: 'Chọn người ở cùng nhau – tự lưu, phòng được tạo tự động.',
   estimates: 'Gõ thẳng vào ô vàng, tự lưu khi rời ô. Enter xuống dòng, Tab sang ô bên.',
   media: 'Chỉ xóa được ảnh chưa sử dụng.',
@@ -160,6 +164,7 @@ async function navigate(page, force = false) {
     else if (page === 'info') infoPage();
     else if (page === 'rooms') roomsPage();
     else if (page === 'estimates') sheet.render();
+    else if (page === 'collect') collect.render();
     else if (page === 'media') await mediaPage();
     else if (page === 'backup') backupPage();
     else listPage();
@@ -329,14 +334,15 @@ function memberTable() {
   const teams = state.data.estimateGroups.length > 0;
   const inline = (row, key, html) => html.replace(/^<(\w+)/, `<$1 class="inline" data-inline="${key}" data-id="${row.id}"`);
   return {
-    head: ['Tên', 'Người đi', ...(teams ? ['Nhóm'] : []), 'Ghép với', 'Đã nộp (đ)'],
+    head: ['Tên', 'Người đi', ...(teams ? ['Nhóm'] : []), 'Ghép với', 'Đã nộp (đ)', 'Ghi chú'],
     cells: row => [
-      `${esc(row.name)}${row.note ? `<small>${esc(row.note)}</small>` : ''}`,
+      esc(row.name),
       `${1 + row.adults} NL${row.children ? ` + ${row.children} TE` : ''}`,
       ...(teams ? [inline(row, 'team', `<select aria-label="Nhóm của ${esc(row.name)}">${groupOptions(row.team)}</select>`)] : []),
       roommateSelect(row),
       inline(row, 'paid', `<input aria-label="Tiền đã nộp của ${esc(row.name)}" data-money inputmode="numeric" value="${row.paid ? number(row.paid) : ''}" placeholder="0" autocomplete="off">`)
         + (row.claimed > row.paid ? `<button type="button" class="claim" data-confirm-paid="${row.id}">Báo nộp ${number(row.claimed)} – Xác nhận</button>` : ''),
+      esc(row.note) || '—',
     ],
     total: rows => `${rows.length} đăng ký · ${rows.reduce((sum, row) => sum + 1 + row.adults + row.children, 0)} người · đã thu ${money(rows.reduce((sum, row) => sum + row.paid, 0))}`,
   };
@@ -518,7 +524,9 @@ document.addEventListener('click', async event => {
     if (target.dataset.roomOut) return moveToRoom(target.dataset.roomOut, '');
     if (target.dataset.confirmPaid) {
       const row = state.data.members.find(member => member.id === Number(target.dataset.confirmPaid));
-      row.paid = row.claimed; renderRecords(); return saveMember(row);
+      target.disabled = true; // ghi thành một khoản thu để lịch sử thu luôn khớp với số đã nộp
+      await collect.confirm(row); // ghi vào cột "Tự báo đã xác nhận" của bảng Thu tiền
+      renderRecords(); return toast('Đã xác nhận và ghi vào bảng Thu tiền');
     }
     if (target.dataset.edit) return openEditor(target.dataset.edit);
     if (target.dataset.delete) {

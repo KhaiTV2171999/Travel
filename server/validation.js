@@ -65,6 +65,9 @@ export function validateRecord(kind, data) {
     if (!record.family) record.adults = record.children = 0;
     if (record.family && !record.adults && !record.children) fail('Vui lòng nhập số người nhà đi cùng');
   }
+  if (kind === 'receipts') {
+    if (!record.amount) fail('Số tiền thu phải lớn hơn 0');
+  }
   if ((kind === 'members' || kind === 'comments') && !record.time) record.time = new Date().toISOString();
   return record;
 }

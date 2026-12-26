@@ -668,6 +668,19 @@ button { -webkit-tap-highlight-color: transparent; }
 .m-note > span { display: block; }
 .m-mate b { color: var(--text); font-weight: 700; }
 
+.collect-wrap { overflow-x: auto; margin: 0 -4px; }
+.collect-table { border-collapse: collapse; font-size: 13px; width: 100%; }
+.collect-table th, .collect-table td { padding: 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.collect-table thead th { color: var(--muted); font-size: 12px; }
+.collect-table th:first-child, .collect-table td.note { text-align: left; }
+.collect-table td.note { white-space: normal; min-width: 120px; color: var(--muted); }
+.collect-table tr.me th { color: var(--coral); }
+.collect-table tfoot th, .collect-table tfoot td { border-top: 2px solid var(--line); font-weight: 700; }
+
+.paid-items { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.paid-chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, #22c55e 14%, transparent); color: #15803d; font-weight: 700; }
+.paid-chip i { font-style: normal; font-weight: 600; color: var(--muted); }
+
 @media (prefers-color-scheme: dark) {
   .room-head b { color: color-mix(in srgb, var(--c), var(--text) 55%); }
 }

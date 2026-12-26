@@ -90,10 +90,39 @@ export async function openPostgresStore(connectionString, injectedPool) {
           if (path.startsWith('/uploads/') && !path.startsWith('/uploads/' + trip.slug + '/')) fail('Không sử dụng ảnh của chuyến khác');
         }
       };
-      async function save(kind, input, recordId, client = pool) {
+      // Tiền đã nhận của thành viên = cộng/trừ theo từng khoản thu (giữ nguyên số cũ nếu chưa có khoản thu nào).
+      const adjustPaid = (client, nameKey, delta) => delta && client.query(
+        "UPDATE travel_records SET payload = jsonb_set(payload, '{paid}', to_jsonb(GREATEST(0, COALESCE((payload->>'paid')::bigint, 0) + $3::bigint))) WHERE trip_id = $1 AND kind = 'members' AND name_key = $2", [id, nameKey, delta]);
+      const transaction = async work => {
+        const client = await pool.connect();
+        try { await client.query('BEGIN'); const result = await work(client); await client.query('COMMIT'); return result; }
+        catch (error) { await client.query('ROLLBACK'); throw error; }
+        finally { client.release(); }
+      };
+      async function save(kind, input, recordId, client = pool, imported = false) {
         checkKind(kind);
+        if (client === pool && !imported && (['receipts', 'collects'].includes(kind) || (kind === 'members' && recordId != null))) return transaction(tx => save(kind, input, recordId, tx));
         const payload = validateRecord(kind, input);
         checkImages(collections[kind].fields, payload);
+        let before;
+        if (recordId != null && ['receipts', 'collects', 'members'].includes(kind)) {
+          checkId(recordId);
+          before = (await client.query('SELECT payload FROM travel_records WHERE trip_id = $1 AND kind = $2 AND id = $3', [id, kind, Number(recordId)])).rows[0]?.payload;
+        }
+        if (kind === 'receipts') {
+          const member = (await client.query("SELECT payload FROM travel_records WHERE trip_id = $1 AND kind = 'members' AND name_key = $2", [id, norm(payload.member)])).rows[0]?.payload;
+          if (!member) fail('Thành viên "' + payload.member + '" không có trong danh sách của chuyến', 400);
+          payload.member = member.name; // luôn dùng đúng tên đang lưu trong danh sách thành viên
+          const item = (await client.query("SELECT payload FROM travel_records WHERE trip_id = $1 AND kind = 'collects'", [id])).rows.find(row => norm(row.payload.name) === norm(payload.item))?.payload;
+          if (!item) fail('Mục thu "' + payload.item + '" chưa được tạo', 400);
+          payload.item = item.name;
+          const same = (await client.query("SELECT id FROM travel_records WHERE trip_id = $1 AND kind = 'receipts' AND payload->>'member' = $2 AND payload->>'item' = $3", [id, payload.member, payload.item])).rows;
+          if (same.some(row => row.id !== Number(recordId))) fail('Thành viên này đã có khoản thu ở mục này', 409);
+        }
+        if (kind === 'collects') {
+          const names = (await client.query("SELECT id, payload FROM travel_records WHERE trip_id = $1 AND kind = 'collects'", [id])).rows;
+          if (names.some(row => row.id !== Number(recordId) && norm(row.payload.name) === norm(payload.name))) fail('Mục thu này đã có', 409);
+        }
         const args = [id, kind, JSON.stringify(payload), kind === 'members' ? norm(payload.name) : null];
         try {
           let result;
@@ -104,6 +133,14 @@ export async function openPostgresStore(connectionString, injectedPool) {
           } else {
             result = await client.query('INSERT INTO travel_records (trip_id, kind, payload, name_key) VALUES ($1, $2, $3::jsonb, $4) RETURNING id, payload', args);
           }
+          if (kind === 'receipts' && !imported) {
+            if (before) await adjustPaid(client, norm(before.member), -before.amount);
+            await adjustPaid(client, norm(payload.member), payload.amount);
+          }
+          if (kind === 'members' && before && before.name !== payload.name)
+            await client.query("UPDATE travel_records SET payload = jsonb_set(payload, '{member}', $3::jsonb) WHERE trip_id = $1 AND kind = 'receipts' AND payload->>'member' = $2", [id, before.name, JSON.stringify(payload.name)]);
+          if (kind === 'collects' && before && before.name !== payload.name)
+            await client.query("UPDATE travel_records SET payload = jsonb_set(payload, '{item}', $3::jsonb) WHERE trip_id = $1 AND kind = 'receipts' AND payload->>'item' = $2", [id, before.name, JSON.stringify(payload.name)]);
           return record(result.rows[0]);
         } catch (error) { if (error.code === '23505') fail('Tên này đã có trong danh sách đăng ký của chuyến', 409); throw error; }
       }
@@ -123,7 +160,17 @@ export async function openPostgresStore(connectionString, injectedPool) {
         },
         async remove(kind, recordId) {
           checkKind(kind); checkId(recordId);
-          if (!(await pool.query('DELETE FROM travel_records WHERE trip_id = $1 AND kind = $2 AND id = $3', [id, kind, Number(recordId)])).rowCount) fail('Không tìm thấy bản ghi trong chuyến này', 404);
+          await transaction(async client => {
+            const gone = (await client.query('DELETE FROM travel_records WHERE trip_id = $1 AND kind = $2 AND id = $3 RETURNING payload', [id, kind, Number(recordId)])).rows[0];
+            if (!gone) fail('Không tìm thấy bản ghi trong chuyến này', 404);
+            if (kind === 'receipts') await adjustPaid(client, norm(gone.payload.member), -gone.payload.amount);
+            // Xóa thành viên thì xóa luôn các khoản thu của người đó để danh sách luôn khớp.
+            if (kind === 'collects') { // xóa cột thì trừ các khoản thu trong cột khỏi "Đã nộp" của từng người
+              const cells = (await client.query("DELETE FROM travel_records WHERE trip_id = $1 AND kind = 'receipts' AND payload->>'item' = $2 RETURNING payload", [id, gone.payload.name])).rows;
+              for (const cell of cells) await adjustPaid(client, norm(cell.payload.member), -cell.payload.amount);
+            }
+            if (kind === 'members') await client.query("DELETE FROM travel_records WHERE trip_id = $1 AND kind = 'receipts' AND payload->>'member' = $2", [id, gone.payload.name]);
+          });
         },
         async snapshot() {
           const result = await first(`SELECT (SELECT info FROM travel_trips WHERE id = $1) AS info,
@@ -145,7 +192,7 @@ export async function openPostgresStore(connectionString, injectedPool) {
             await client.query('UPDATE travel_trips SET info = $2::jsonb WHERE id = $1', [id, JSON.stringify(info)]);
             await client.query('DELETE FROM travel_records WHERE trip_id = $1', [id]);
             for (const kind of Object.keys(collections)) {
-              for (const row of kind === 'comments' ? [...rows[kind]].reverse() : rows[kind]) await save(kind, row, null, client);
+              for (const row of kind === 'comments' ? [...rows[kind]].reverse() : rows[kind]) await save(kind, row, null, client, true);
             }
             await client.query('COMMIT');
           } catch (error) { await client.query('ROLLBACK'); throw error; }
